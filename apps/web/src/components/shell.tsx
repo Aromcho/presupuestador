@@ -67,8 +67,8 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-svh flex-wrap">
-      {/* Menú lateral (compu) */}
-      <aside className="hidden w-64 shrink-0 flex-col gap-7 border-r border-linea bg-marino px-4 py-6 lg:flex">
+      {/* Menú lateral (compu): fijo y del alto de la pantalla, así el dólar y el usuario quedan siempre a la vista aunque la lista sea larga */}
+      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-7 overflow-y-auto border-r border-linea bg-marino px-4 py-6 lg:flex">
         <Link href="/" className="px-2" aria-label="Inicio">
           <img src="/brand/gesetec-logo.svg" alt="Gesetec Calderas" className="h-11 w-auto" />
         </Link>
