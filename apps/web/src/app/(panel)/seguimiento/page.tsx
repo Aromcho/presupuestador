@@ -251,7 +251,7 @@ function Seguimiento() {
         abierta={compartir}
         onCerrar={() => setCompartir(false)}
         etiqueta="Seguimiento"
-        titulo="Pasar el día al equipo"
+        titulo="Pasar el resumen al equipo"
         pie={
           <>
             <Boton variante="contorno" icono="copiar" onClick={copiar}>

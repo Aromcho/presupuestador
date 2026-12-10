@@ -74,22 +74,27 @@ export function agrupar(casos: CasoFila[]): GrupoAgenda[] {
 export function textoDelDia(casos: CasoFila[]): string {
   const h = hoy();
   const d = new Date(`${h}T12:00:00Z`);
-  const linea = (c: CasoFila) => {
+  const linea = (c: CasoFila, conFecha = false) => {
     const quien = [c.client?.name ?? 'Sin cliente', c.client?.zone].filter(Boolean).join(' · ');
     const que = [c.asunto, c.proximo ? `→ ${c.proximo}` : null].filter(Boolean).join(' ');
-    return `• ${c.urgente ? '🔥 ' : ''}*${quien}*: ${que}${c.asignado ? ` (${c.asignado.name.split(' ')[0]})` : ''}`;
+    const f = conFecha && c.fecha ? `[${etiquetaFecha(c.fecha)?.texto}] ` : '';
+    return `• ${c.urgente ? '🔥 ' : ''}${f}*${quien}*: ${que}${c.asignado ? ` (${c.asignado.name.split(' ')[0]})` : ''}`;
   };
-  const bloque = (titulo: string, lista: CasoFila[]) => (lista.length ? [`*${titulo}*`, ...lista.map(linea), ''] : []);
-  const grupos = agrupar(casos);
-  const de = (id: string) => grupos.find((g) => g.id === id)?.casos ?? [];
-  const sinFecha = de('sin-fecha').filter((c) => c.estado === 'HACER');
+  const porFecha = (x: CasoFila, y: CasoFila) => (x.fecha ?? '9999').localeCompare(y.fecha ?? '9999');
+  const bloque = (titulo: string, lista: CasoFila[], conFecha = false) =>
+    [`*${titulo} (${lista.length})*`, ...(lista.length ? [...lista].sort(porFecha).map((c) => linea(c, conFecha)) : ['• Nada']), ''];
+  // Cada caso sale una sola vez: lo vencido o de hoy va en «Para hoy», el resto en su estado.
+  const paraHoy = casos.filter((c) => c.fecha && c.fecha <= h);
+  const resto = casos.filter((c) => !(c.fecha && c.fecha <= h));
+  const atrasados = paraHoy.filter((c) => c.fecha! < h).length;
   return [
     `*Seguimiento · ${DIAS_LARGO[d.getUTCDay()]} ${h.slice(8, 10)}/${h.slice(5, 7)}*`,
+    `${casos.length} casos abiertos${atrasados ? ` · ⚠️ ${atrasados} atrasado${atrasados > 1 ? 's' : ''}` : ''}`,
     '',
-    ...bloque('⚠️ Atrasados', de('atrasados')),
-    ...bloque('📅 Hoy', de('hoy')),
-    ...bloque('Mañana', de('manana')),
-    ...bloque('Hay que hacer (sin fecha)', sinFecha),
+    ...bloque('📅 Para hoy', paraHoy, true),
+    ...bloque('🔴 Hay que hacer', resto.filter((c) => c.estado === 'HACER'), true),
+    ...bloque('⏳ Esperando', resto.filter((c) => c.estado === 'ESPERA'), true),
+    ...bloque('🗓️ Agendados', resto.filter((c) => c.estado === 'AGENDADO'), true),
   ]
     .join('\n')
     .trim();
