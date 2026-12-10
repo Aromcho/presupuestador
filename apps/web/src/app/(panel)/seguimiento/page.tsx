@@ -90,7 +90,7 @@ function Seguimiento() {
         acciones={
           <>
             <Boton variante="contorno" icono="whatsapp" onClick={() => setCompartir(true)} disabled={!abiertos.data?.length}>
-              Pasar el día al equipo
+              Pasar el resumen al equipo
             </Boton>
             <Boton icono="mas" onClick={abrirNuevo}>
               Nuevo caso
