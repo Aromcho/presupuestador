@@ -51,8 +51,11 @@ export class SaveQuoteDto {
   @ValidateNested() @Type(() => QuoteClientDto) client: QuoteClientDto;
   @IsOptional() @IsUUID() templateId?: string | null;
   @IsString() @MinLength(2, { message: 'Poné un título al presupuesto.' }) @MaxLength(160) title: string;
-  @IsIn(['SUMA', 'COMPARATIVA']) mode: QuoteMode;
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(6) @ValidateNested({ each: true }) @Type(() => QuoteGroupDto) groups: QuoteGroupDto[];
+  @IsIn(['SUMA', 'COMPARATIVA', 'INFORME']) mode: QuoteMode;
+  /** Un informe no lleva grupos; el resto, al menos uno (se controla en el servicio) */
+  @IsArray() @ArrayMaxSize(6) @ValidateNested({ each: true }) @Type(() => QuoteGroupDto) groups: QuoteGroupDto[];
+  /** Texto del informe técnico (solo mode INFORME). Admite textos largos pegados de ChatGPT */
+  @IsOptional() @IsString() @MaxLength(40000, { message: 'El informe es demasiado largo (máximo 40.000 caracteres).' }) body?: string | null;
   @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(200, { each: true }) seIncluye?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(300, { each: true }) notes?: string[];
   @IsOptional() @IsString() @MaxLength(2000) observations?: string | null;

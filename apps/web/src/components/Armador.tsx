@@ -47,6 +47,8 @@ export interface Borrador {
   extraNotes: string[];
   observations: string;
   validityHours: number;
+  /** Texto del informe técnico (mode INFORME) */
+  body: string;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -64,6 +66,7 @@ export const vacio = (validez = 48): Borrador => ({
   extraNotes: [],
   observations: '',
   validityHours: validez,
+  body: '',
 });
 
 export const lineaDe = (it: Item, qty = 1): Linea => ({
@@ -101,6 +104,7 @@ export function desdePresupuesto(q: Quote, notas: Note[]): Borrador {
     extraNotes: q.notes.filter((t) => !activas.some((n) => n.text === t)),
     observations: q.observations ?? '',
     validityHours: q.validityHours,
+    body: q.body ?? '',
   };
 }
 
@@ -142,7 +146,10 @@ function useDebounce<T>(v: T, ms = 250) {
 
 const ICONO_TIPO: Record<ItemType, IconoNombre> = { EQUIPO: 'instalacion', REPUESTO: 'llave', MATERIAL: 'caja', MANO_DE_OBRA: 'usuario', SERVICIO: 'mantenimiento' };
 
-const PASOS = ['Cliente', 'Equipos y trabajos', 'Revisar y enviar'] as const;
+const PASOS = ['Cliente', 'Equipos y trabajos', 'Revisar y enviar'];
+/** El informe técnico es texto sin precios: cliente y texto */
+const PASOS_INFORME = ['Cliente', 'Informe'];
+const MAX_INFORME = 40000;
 
 // ------------------------------------------------------------------ armado en 3 pasos
 
@@ -174,7 +181,7 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
         const raw = localStorage.getItem(CLAVE);
         if (raw) {
           const prev = JSON.parse(raw) as Borrador;
-          if (prev.groups?.some((g) => g.items.length) || prev.client?.name) {
+          if (prev.groups?.some((g) => g.items.length) || prev.client?.name || prev.body?.trim()) {
             setB({ ...base, ...prev });
             setRecuperado(true);
             return;
@@ -212,6 +219,11 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
   async function aplicarPlantilla(t: Template, actual?: Borrador) {
     const cur = actual ?? b;
     if (!cur) return;
+    if (t.mode === 'INFORME') {
+      // Informe: sin equipos ni aclaraciones de precios; los ítems que hubiera quedan guardados por si vuelve atrás
+      setB((p) => ({ ...(p ?? cur), templateId: t.id, title: t.title, mode: 'INFORME', seIncluye: [], extraNotes: [...(t.notes ?? [])] }));
+      return;
+    }
     const tieneItems = cur.groups.some((g) => g.items.length);
     let lineas: Linea[] = [];
     if (!tieneItems && t.items.length) {
@@ -252,6 +264,9 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
 
   const lineas = b.groups.flatMap((g) => g.items);
   const comparativa = b.mode === 'COMPARATIVA';
+  const informe = b.mode === 'INFORME';
+  const pasos = informe ? PASOS_INFORME : PASOS;
+  const ultimo = pasos.length - 1;
   const grupo = b.groups[Math.min(grupoActivo, b.groups.length - 1)];
   const sinDolar = lineas.some((l) => l.usd && !l.unitPrice);
 
@@ -260,11 +275,11 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
       toast.error('Poné el nombre del cliente para seguir.');
       return;
     }
-    if (n > paso && paso === 1 && !lineas.length) {
+    if (n > paso && paso === 1 && !informe && !lineas.length) {
       toast.error('Agregá al menos un equipo o un trabajo.');
       return;
     }
-    if (n === 2 && !b.title.trim()) set((p) => ({ ...p, title: comparativa ? 'Comparativa de opciones' : lineas[0]?.name ?? 'Presupuesto' }));
+    if (n === 2 && !informe && !b.title.trim()) set((p) => ({ ...p, title: comparativa ? 'Comparativa de opciones' : lineas[0]?.name ?? 'Presupuesto' }));
     setPaso(n);
     arriba.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -291,7 +306,12 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
       toast.error('Falta el nombre del cliente.');
       return;
     }
-    if (lineas.some((l) => !l.name.trim())) {
+    if (informe && b.body.trim().length < 20) {
+      setPaso(1);
+      toast.error('Pegá el texto del informe.');
+      return;
+    }
+    if (!informe && lineas.some((l) => !l.name.trim())) {
       setPaso(1);
       toast.error('Hay un ítem sin nombre. Completalo o borralo.');
       return;
@@ -300,14 +320,15 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
     const body = {
       client: { ...b.client, id: b.client.id || undefined },
       templateId: b.templateId,
-      title: b.title.trim() || 'Presupuesto',
+      title: b.title.trim() || (informe ? 'Informe técnico' : 'Presupuesto'),
       mode: b.mode,
-      groups: (comparativa ? b.groups.filter((g) => g.items.length) : b.groups.slice(0, 1)).map((g, i) => ({
+      body: informe ? b.body : null,
+      groups: informe ? [] : (comparativa ? b.groups.filter((g) => g.items.length) : b.groups.slice(0, 1)).map((g, i) => ({
         label: comparativa ? g.label.trim() || letra(i) : 'Presupuesto',
         items: g.items.map(({ key: _k, photo: _p, usd: _u, ...l }) => ({ ...l, name: l.name.trim(), unitPrice: Math.round(l.unitPrice) || 0, qty: l.qty || 1 })),
       })),
-      seIncluye: b.seIncluye.map((s) => s.trim()).filter(Boolean),
-      notes: notasFinales,
+      seIncluye: informe ? [] : b.seIncluye.map((s) => s.trim()).filter(Boolean),
+      notes: informe ? b.extraNotes.map((t) => t.trim()).filter(Boolean) : notasFinales,
       observations: b.observations.trim() || null,
       validityHours: b.validityHours || 48,
     };
@@ -321,7 +342,7 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
       qc.invalidateQueries({ queryKey: ['quotes'] });
       qc.invalidateQueries({ queryKey: ['clients'] });
       qc.setQueryData(['quote', q.id], q);
-      toast.success(editar ? `Guardé los cambios del N° ${q.numberLabel}` : `Listo el presupuesto N° ${q.numberLabel}`);
+      toast.success(editar ? `Guardé los cambios del N° ${q.numberLabel}` : `Listo ${informe ? 'el informe' : 'el presupuesto'} N° ${q.numberLabel}`);
       router.push(`/presupuestos/${q.id}${editar ? '' : '?listo=1'}`);
     } catch (e) {
       toast.error((e as Error).message);
@@ -347,9 +368,9 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-col gap-2">
             <Etiqueta>
-              Paso {paso + 1} de 3 · {PASOS[paso]}
+              Paso {paso + 1} de {pasos.length} · {pasos[paso]}
             </Etiqueta>
-            <h1 className="titular text-[2.1rem] sm:text-4xl md:text-5xl">{editar ? `Editar N° ${editar.numberLabel}` : 'Nuevo presupuesto'}</h1>
+            <h1 className="titular text-[2.1rem] sm:text-4xl md:text-5xl">{editar ? `Editar N° ${editar.numberLabel}` : informe ? 'Nuevo informe' : 'Nuevo presupuesto'}</h1>
           </div>
           {recuperado && !editar && (
             <div className="flex items-center gap-2 rounded-2xl border border-linea bg-marino px-3 py-2 text-sm text-celeste">
@@ -360,14 +381,14 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
             </div>
           )}
         </div>
-        <ol className="grid grid-cols-3 gap-2" aria-label="Pasos">
-          {PASOS.map((p, i) => (
+        <ol className={cn('grid gap-2', informe ? 'grid-cols-2' : 'grid-cols-3')} aria-label="Pasos">
+          {pasos.map((p, i) => (
             <li key={p}>
               <button type="button" onClick={() => (i < paso ? irA(i) : i > paso ? irA(i) : undefined)} className="flex w-full flex-col gap-2 text-left">
                 <span className="h-1.5 w-full overflow-hidden rounded-full bg-marino-2">
                   <span
                     className="block h-full rounded-full transition-all duration-500"
-                    style={{ width: i <= paso ? '100%' : '0%', background: 'linear-gradient(90deg, #3371D1, #E3322A)', backgroundSize: '300% 100%', backgroundPosition: `${i * 50}% 0` }}
+                    style={{ width: i <= paso ? '100%' : '0%', background: 'linear-gradient(90deg, #3371D1, #E3322A)', backgroundSize: '300% 100%', backgroundPosition: `${(i * 100) / Math.max(1, pasos.length - 1)}% 0` }}
                   />
                 </span>
                 <span className={cn('text-xs sm:text-sm', i === paso ? 'font-bold text-white' : 'text-humo')}>{p}</span>
@@ -379,7 +400,9 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
 
       {paso === 0 && <PasoCliente b={b} set={set} plantillas={plantillas.data ?? []} aplicarPlantilla={aplicarPlantilla} zonas={company.data.empresa.zonas} editando={!!editar} />}
 
-      {paso === 1 && (
+      {paso === 1 && informe && <PasoInforme b={b} set={set} guardando={guardando} guardar={guardar} editando={!!editar} />}
+
+      {paso === 1 && !informe && (
         <div className="flex flex-col gap-5">
           <Tarjeta className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -476,7 +499,7 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
         </div>
       )}
 
-      {paso === 2 && (
+      {paso === 2 && !informe && (
         <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
           <div className="flex min-w-0 flex-col gap-5">
             <Tarjeta className="flex flex-col gap-4">
@@ -562,7 +585,12 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
           <span />
         )}
         <div className="min-w-0 flex-1 text-right">
-          {comparativa ? (
+          {informe ? (
+            <>
+              <p className="etiqueta text-humo">Informe</p>
+              <p className="tabular text-sm text-celeste">{b.body.trim() ? `${b.body.length.toLocaleString('es-AR')} caracteres` : 'Sin texto todavía'}</p>
+            </>
+          ) : comparativa ? (
             <p className="truncate text-sm text-celeste">
               {b.groups.filter((g) => g.items.length).map((g) => `${g.label.replace('Opción ', '')}: ${pesos(totalGrupo(g))}`).join(' · ') || 'Sin opciones todavía'}
             </p>
@@ -573,7 +601,7 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
             </>
           )}
         </div>
-        {paso < 2 ? (
+        {paso < ultimo ? (
           <Boton icono="flecha" onClick={() => irA(paso + 1)}>
             Siguiente
           </Boton>
@@ -583,6 +611,78 @@ export function Armador({ editar, plantillaInicial, clienteInicial }: { editar?:
           </Boton>
         )}
       </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ informe (paso 2)
+
+function PasoInforme({ b, set, guardando, guardar, editando }: { b: Borrador; set: (fn: (p: Borrador) => Borrador) => void; guardando: boolean; guardar: () => void; editando: boolean }) {
+  async function pegar() {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t.trim()) {
+        toast.error('No hay texto copiado.');
+        return;
+      }
+      set((p) => ({ ...p, body: (p.body.trim() ? `${p.body.trimEnd()}\n\n${t}` : t).slice(0, MAX_INFORME) }));
+      toast.success('Pegué el informe');
+    } catch {
+      toast.error('No pude leer lo copiado: mantené apretado el cuadro de texto y elegí «Pegar».');
+    }
+  }
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1.6fr_1fr]">
+      <Tarjeta className="flex min-w-0 flex-col gap-4">
+        <div>
+          <p className="titular-medio text-xl">Informe</p>
+          <p className="text-sm text-celeste">Pegá el texto tal cual, por ejemplo el que armaste en ChatGPT. Sale con el diseño de Gesetec, sin precios.</p>
+        </div>
+        <Campo etiqueta="Título" value={b.title} onChange={(e) => set((p) => ({ ...p, title: e.target.value }))} placeholder="Informe técnico" maxLength={160} />
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="etiqueta text-humo">Texto del informe</span>
+            <div className="flex gap-2">
+              {b.body && (
+                <Boton variante="texto" icono="basura" onClick={() => set((p) => ({ ...p, body: '' }))}>
+                  Borrar
+                </Boton>
+              )}
+              <Boton variante="suave" icono="copiar" onClick={pegar}>
+                Pegar
+              </Boton>
+            </div>
+          </div>
+          <Area
+            etiqueta="Texto"
+            aria-label="Texto del informe"
+            className="[&>span]:sr-only"
+            value={b.body}
+            onChange={(e) => set((p) => ({ ...p, body: e.target.value }))}
+            placeholder={'INFORME TÉCNICO\n\nDirigido a: …\nMotivo: …\n\n1. Estado inicial\n…'}
+            maxLength={MAX_INFORME}
+            rows={18}
+            style={{ minHeight: '22rem' }}
+          />
+          <p className="text-right text-xs text-humo">
+            {b.body.length.toLocaleString('es-AR')} / {MAX_INFORME.toLocaleString('es-AR')} caracteres
+          </p>
+        </div>
+      </Tarjeta>
+      <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6 lg:self-start">
+        <Tarjeta className="flex flex-col gap-3">
+          <Etiqueta className="text-humo">Dirigido a</Etiqueta>
+          <p className="titular-medio text-xl">{b.client.name || 'Sin nombre'}</p>
+          <ul className="flex flex-col gap-1.5 text-sm text-celeste">
+            <li>• Los títulos numerados («1. Estado inicial»), las viñetas y las listas salen ordenados en el PDF.</li>
+            <li>• Las líneas «Dato: valor» (Lugar, Motivo, Equipos…) van con el dato en negrita.</li>
+            <li>• Si el texto arranca con «Informe técnico» o «Dirigido a…», no se repite: ya va arriba.</li>
+          </ul>
+        </Tarjeta>
+        <Boton grande icono="doc" cargando={guardando} onClick={guardar}>
+          {editando ? 'Guardar cambios' : 'Guardar y ver el informe'}
+        </Boton>
+      </aside>
     </div>
   );
 }
@@ -638,7 +738,7 @@ function PasoCliente({
                     </span>
                     <span className="flex min-w-0 flex-col">
                       <span className="font-semibold">{t.name}</span>
-                      <span className="text-xs text-humo">{t.mode === 'COMPARATIVA' ? 'Comparativa de opciones' : t.items.length ? `${t.items.length} equipo${t.items.length === 1 ? '' : 's'} sugerido${t.items.length === 1 ? '' : 's'}` : 'Una opción'}</span>
+                      <span className="text-xs text-humo">{t.mode === 'INFORME' ? 'Texto del informe, sin precios' : t.mode === 'COMPARATIVA' ? 'Comparativa de opciones' : t.items.length ? `${t.items.length} equipo${t.items.length === 1 ? '' : 's'} sugerido${t.items.length === 1 ? '' : 's'}` : 'Una opción'}</span>
                     </span>
                     {on && <Icono nombre="check" className="ml-auto size-5 shrink-0 text-white" />}
                   </button>
@@ -646,7 +746,7 @@ function PasoCliente({
               })}
             <button
               type="button"
-              onClick={() => set((p) => ({ ...p, templateId: null }))}
+              onClick={() => set((p) => ({ ...p, templateId: null, mode: p.mode === 'INFORME' ? 'SUMA' : p.mode }))}
               className={cn('flex min-h-16 items-center gap-3 rounded-2xl border border-dashed px-4 py-3 text-left transition', !b.templateId ? 'border-celeste/60 text-white' : 'border-linea-2 text-celeste hover:text-white')}
             >
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-noche text-celeste">

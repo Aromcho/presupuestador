@@ -1,6 +1,7 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { toast } from 'sonner';
@@ -9,7 +10,8 @@ import { Boton, BotonLink, Cabecera, Cargando, Chip, Etiqueta, Pastilla, Tarjeta
 import { useAccion, useApi, useMe } from '@/lib/api';
 import { del, post } from '@/lib/client-api';
 import { esProducto, ESTADOS, fecha, fechaHora, pesos, TIPOS } from '@/lib/format';
-import type { Quote, QuoteStatus, SendResult } from '@/lib/types';
+import { ESTADOS_CASO, etiquetaFecha } from '@/lib/seguimiento';
+import type { CasoFila, Quote, QuoteStatus, SendResult } from '@/lib/types';
 
 function Ficha() {
   const { id } = useParams<{ id: string }>();
@@ -25,6 +27,7 @@ function Ficha() {
   const refrescar = (data: Quote) => {
     qc.setQueryData(['quote', id], data);
     qc.invalidateQueries({ queryKey: ['quotes'] });
+    qc.invalidateQueries({ queryKey: ['seguimiento'] });
   };
   const estado = useAccion<QuoteStatus, Quote>({ method: 'PATCH', path: `/quotes/${id}/status`, body: (status) => ({ status }), success: (r) => `Quedó como ${ESTADOS[r.status].texto.toLowerCase()}`, onSuccess: refrescar });
   const duplicar = useAccion<void, Quote>({
@@ -43,10 +46,13 @@ function Ficha() {
     onSuccess: refrescar,
   });
 
+  const casos = useApi<CasoFila[]>(['seguimiento', 'presupuesto', id], `/seguimiento?vista=todos&quoteId=${id}`);
+
   if (q.isError) return <Vacio titulo="No encontramos ese presupuesto" texto={(q.error as Error).message} accion={<BotonLink href="/presupuestos">Ver presupuestos</BotonLink>} />;
   if (!q.data) return <Cargando />;
   const p = q.data;
   const comparativa = p.mode === 'COMPARATIVA' && p.groups.length > 1;
+  const informe = p.mode === 'INFORME';
   const est = ESTADOS[p.status];
 
   async function enviar() {
@@ -60,6 +66,7 @@ function Ficha() {
       else window.location.href = r.whatsappUrl;
       qc.invalidateQueries({ queryKey: ['quote', id] });
       qc.invalidateQueries({ queryKey: ['quotes'] });
+      qc.invalidateQueries({ queryKey: ['seguimiento'] });
     } catch (e) {
       w?.close();
       toast.error((e as Error).message);
@@ -97,7 +104,7 @@ function Ficha() {
     <>
       <Cabecera
         volver={{ href: '/presupuestos', texto: 'Presupuestos' }}
-        etiqueta={`Presupuesto N° ${p.numberLabel} · ${fecha(p.createdAt)}`}
+        etiqueta={`${informe ? 'Informe' : 'Presupuesto'} N° ${p.numberLabel} · ${fecha(p.createdAt)}`}
         titulo={p.title}
         bajada={
           <span className="flex flex-wrap items-center gap-2">
@@ -113,12 +120,18 @@ function Ficha() {
       {params.get('listo') === '1' && !p.sentAt && (
         <div className="flex items-center gap-3 rounded-2xl border border-whatsapp/40 bg-whatsapp/10 px-4 py-3 text-[0.95rem]">
           <Icono nombre="check" className="size-5 shrink-0 text-ok" />
-          Quedó guardado. Ahora mandáselo por WhatsApp: le llega un link para ver y bajar el PDF.
+          {informe ? 'Quedó guardado. Abrí el PDF para revisarlo y compartilo, o mandalo por WhatsApp.' : 'Quedó guardado. Ahora mandáselo por WhatsApp: le llega un link para ver y bajar el PDF.'}
         </div>
       )}
 
       <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
         <div className="flex min-w-0 flex-col gap-5">
+          {informe && (
+            <Tarjeta className="flex flex-col gap-3">
+              <Etiqueta>Texto del informe</Etiqueta>
+              <p className="max-h-[32rem] overflow-y-auto whitespace-pre-line text-[0.95rem] leading-relaxed text-celeste">{p.body}</p>
+            </Tarjeta>
+          )}
           {p.groups.map((g) => (
             <Tarjeta key={g.id} className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-3">
@@ -230,11 +243,12 @@ function Ficha() {
             {p.sentAt && (
               <p className="text-sm text-humo">
                 Enviado {fechaHora(p.sentAt)}
-                {p.expiresAt ? ` · vence ${fechaHora(p.expiresAt)}` : ''}
+                {p.expiresAt && !informe ? ` · vence ${fechaHora(p.expiresAt)}` : ''}
               </p>
             )}
           </Tarjeta>
 
+          {!informe && (
           <Tarjeta className="flex flex-col gap-3">
             <Etiqueta className="text-humo">¿Qué respondió?</Etiqueta>
             <div className="flex flex-wrap gap-2">
@@ -245,6 +259,37 @@ function Ficha() {
               ))}
             </div>
           </Tarjeta>
+          )}
+
+          {!informe && (
+            <Tarjeta className="flex flex-col gap-2.5">
+              <Etiqueta className="text-humo">Seguimiento</Etiqueta>
+              {casos.data?.length ? (
+                casos.data.map((k) => {
+                  const f = etiquetaFecha(k.fecha);
+                  return (
+                    <Link key={k.id} href={`/seguimiento/${k.id}`} className="flex items-center gap-3 rounded-2xl border border-linea bg-noche/40 px-4 py-3 hover:border-celeste/40">
+                      <span aria-hidden className="h-9 w-1.5 shrink-0 rounded-full" style={{ background: ESTADOS_CASO[k.estado].color }} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold">{ESTADOS_CASO[k.estado].texto}</span>
+                        <span className="block truncate text-xs text-humo">{[k.proximo, f?.texto].filter(Boolean).join(' · ')}</span>
+                      </span>
+                      <Icono nombre="flecha" className="size-4 text-humo" />
+                    </Link>
+                  );
+                })
+              ) : (
+                <>
+                  <p className="text-sm text-celeste">Cuando lo mandes por WhatsApp entra solo al seguimiento, para volver a escribirle en 2 días.</p>
+                  {p.client && (
+                    <BotonLink href={`/seguimiento?nuevo=1&cliente=${p.client.id}`} variante="contorno" icono="reloj">
+                      Seguirlo ahora
+                    </BotonLink>
+                  )}
+                </>
+              )}
+            </Tarjeta>
+          )}
 
           <Tarjeta className="flex flex-col gap-2">
             <BotonLink href={`/presupuestos/${id}/editar`} variante="contorno" icono="lapiz">
@@ -261,7 +306,7 @@ function Ficha() {
             {p.dollarSell && p.usesDollar && <p className="text-xs text-humo">Calculado con dólar BNA venta {pesos(p.dollarSell)} ({fecha(p.dollarAt)}).</p>}
             {(me.data?.role === 'ADMIN' || p.rawStatus === 'BORRADOR') && (
               <Boton variante="texto" icono="basura" onClick={eliminar} className="text-alerta">
-                {borrar ? 'Tocá de nuevo para borrarlo' : 'Borrar presupuesto'}
+                {borrar ? 'Tocá de nuevo para borrarlo' : informe ? 'Borrar informe' : 'Borrar presupuesto'}
               </Boton>
             )}
           </Tarjeta>

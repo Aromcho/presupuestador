@@ -18,7 +18,7 @@ export function FilaPresupuesto({ r }: { r: QuoteRow }) {
         </span>
       </span>
       <span className="flex flex-col items-end gap-1">
-        <span className="tabular font-bold">{r.total != null ? pesos(r.total) : r.groups.map((g) => pesos(g.total)).join(' / ')}</span>
+        <span className="tabular font-bold">{r.mode === 'INFORME' ? 'Informe' : r.total != null ? pesos(r.total) : r.groups.map((g) => pesos(g.total)).join(' / ')}</span>
         <span className="flex items-center gap-2 text-xs text-humo">
           <Pastilla tono={est.tono}>{est.texto}</Pastilla>
           {fecha(r.createdAt)}

@@ -3,18 +3,20 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, type ReactNode } from 'react';
-import { useDolar, useMe } from '@/lib/api';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useApi, useDolar, useMe } from '@/lib/api';
 import { post } from '@/lib/client-api';
 import { cn } from '@/lib/cn';
 import { fechaHora, pesos } from '@/lib/format';
 import { Icono, type IconoNombre } from './Icono';
-import { Cargando } from './ui';
+import { Cargando, Hoja } from './ui';
+import type { CasosResumen } from '@/lib/types';
 
 type Nav = { href: string; texto: string; icono: IconoNombre; admin?: boolean };
 const NAV: Nav[] = [
   { href: '/', texto: 'Inicio', icono: 'inicio' },
   { href: '/presupuestos', texto: 'Presupuestos', icono: 'doc' },
+  { href: '/seguimiento', texto: 'Seguimiento', icono: 'reloj' },
   { href: '/clientes', texto: 'Clientes', icono: 'clientes' },
   { href: '/catalogo', texto: 'Catálogo', icono: 'etiqueta' },
   { href: '/marketing', texto: 'Marketing', icono: 'megafono', admin: true },
@@ -50,6 +52,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const qc = useQueryClient();
   const me = useMe();
+  const [mas, setMas] = useState(false);
+  // Lo atrasado y lo de hoy del seguimiento, para el aviso en el menú
+  const resumen = useApi<CasosResumen>(['seguimiento', 'resumen'], '/seguimiento/resumen', { enabled: !!me.data });
+  const paraHoy = (resumen.data?.atrasados ?? 0) + (resumen.data?.hoy ?? 0);
+  useEffect(() => setMas(false), [pathname]);
 
   useEffect(() => {
     if (me.isError) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
@@ -88,6 +95,11 @@ export function Shell({ children }: { children: ReactNode }) {
             >
               <Icono nombre={n.icono} />
               {n.texto}
+              {n.href === '/seguimiento' && paraHoy > 0 && (
+                <span className="tabular ml-auto grid h-6 min-w-6 place-items-center rounded-full bg-rojo px-1.5 text-xs font-bold text-white" title={`${paraHoy} para hoy`}>
+                  {paraHoy}
+                </span>
+              )}
             </Link>
           ))}
         </nav>
@@ -127,7 +139,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      {/* Barra inferior (celular) */}
+      {/* Barra inferior (celular): lo de todos los días + «Más» para el resto */}
       <nav aria-label="Principal" className="fixed inset-x-0 bottom-0 z-40 flex items-start border-t border-linea bg-marino px-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2 lg:hidden">
         {[NAV[0], NAV[1]].map((n) => (
           <Link key={n.href} href={n.href} className={cn('flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-[0.7rem]', activo(pathname, n.href) ? 'font-bold text-white' : 'text-humo')}>
@@ -140,13 +152,39 @@ export function Shell({ children }: { children: ReactNode }) {
             <Icono nombre="mas" className="size-7" />
           </span>
         </Link>
-        {(admin ? ['/marketing', '/admin'] : ['/catalogo', '/clientes']).map((h) => NAV.find((n) => n.href === h)!).map((n) => (
-          <Link key={n.href} href={n.href} className={cn('flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-[0.7rem]', activo(pathname, n.href) ? 'font-bold text-white' : 'text-humo')}>
-            <Icono nombre={n.icono} className="size-[1.4rem]" />
-            {n.href === '/admin' ? 'Admin' : n.texto}
-          </Link>
-        ))}
+        <Link href="/seguimiento" className={cn('relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-[0.7rem]', activo(pathname, '/seguimiento') ? 'font-bold text-white' : 'text-humo')}>
+          <Icono nombre="reloj" className="size-[1.4rem]" />
+          Seguimiento
+          {paraHoy > 0 && <span className="tabular absolute right-[calc(50%-1.4rem)] top-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-rojo px-1 text-[0.65rem] font-bold text-white">{paraHoy}</span>}
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMas(true)}
+          aria-label="Más secciones"
+          className={cn('flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-[0.7rem]', nav.slice(3).some((n) => activo(pathname, n.href)) || pathname.startsWith('/cuenta') ? 'font-bold text-white' : 'text-humo')}
+        >
+          <Icono nombre="menu" className="size-[1.4rem]" />
+          Más
+        </button>
       </nav>
+
+      <Hoja abierta={mas} onCerrar={() => setMas(false)} titulo="Más secciones" etiqueta={me.data.name}>
+        <nav aria-label="Más secciones" className="flex flex-col gap-2">
+          {[...nav.slice(3), { href: '/cuenta', texto: 'Mi cuenta', icono: 'usuario' as IconoNombre }].map((n) => (
+            <Link
+              key={n.href}
+              href={n.href}
+              className={cn('flex min-h-14 items-center gap-3.5 rounded-2xl border px-4 text-[1.02rem] transition', activo(pathname, n.href) ? 'border-azul bg-azul/15 font-bold text-white' : 'border-linea bg-marino-2/60 text-white hover:border-celeste/50')}
+            >
+              <span className="grid size-10 place-items-center rounded-xl bg-noche text-celeste">
+                <Icono nombre={n.icono} className="size-5" />
+              </span>
+              {n.texto}
+              <Icono nombre="flecha" className="ml-auto size-4 text-humo" />
+            </Link>
+          ))}
+        </nav>
+      </Hoja>
     </div>
   );
 }

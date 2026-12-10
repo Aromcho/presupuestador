@@ -2,12 +2,14 @@
 
 import Link from 'next/link';
 import { FilaPresupuesto } from '@/components/FilaPresupuesto';
+import { FilaCaso } from '@/components/Seguimiento';
 import { Icono, type IconoNombre } from '@/components/Icono';
 import { Llama } from '@/components/Llama';
 import { BotonLink, Etiqueta, Tarjeta } from '@/components/ui';
 import { useApi, useDolar, useMe } from '@/lib/api';
 import { fechaHora, pesos, TIPOS } from '@/lib/format';
-import type { ItemType, Paged, QuoteRow, QuoteStats, Template } from '@/lib/types';
+import { agrupar } from '@/lib/seguimiento';
+import type { CasoFila, CasosResumen, ItemType, Paged, QuoteRow, QuoteStats, Template } from '@/lib/types';
 
 const saludo = () => {
   const h = Number(new Date().toLocaleString('es-AR', { hour: 'numeric', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' }));
@@ -21,6 +23,9 @@ export default function Inicio() {
   const stats = useApi<Partial<Record<ItemType, number>>>(['items', 'stats'], '/items/stats');
   const ultimos = useApi<Paged<QuoteRow>>(['quotes', 'ultimos'], '/quotes?limit=5');
   const qs = useApi<QuoteStats>(['quotes', 'stats'], '/quotes/stats');
+  const resumen = useApi<CasosResumen>(['seguimiento', 'resumen'], '/seguimiento/resumen');
+  const casos = useApi<CasoFila[]>(['seguimiento', 'abiertos', ''], '/seguimiento?vista=abiertos');
+  const paraHoy = agrupar(casos.data ?? []).filter((g) => g.id === 'atrasados' || g.id === 'hoy').flatMap((g) => g.casos);
   const admin = me.data?.role === 'ADMIN';
   const nombre = me.data?.name.split(' ')[0] ?? '';
   const totalItems = Object.values(stats.data ?? {}).reduce((a, b) => a + (b ?? 0), 0);
@@ -61,6 +66,45 @@ export default function Inicio() {
             </Link>
           ))}
         </div>
+      </section>
+
+      <section aria-labelledby="seg-t" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="seg-t" className="titular-medio text-2xl">
+              Seguimiento para hoy
+            </h2>
+            {resumen.data && (
+              <p className="mt-1 text-sm text-celeste">
+                {resumen.data.abiertos} caso{resumen.data.abiertos === 1 ? '' : 's'} abierto{resumen.data.abiertos === 1 ? '' : 's'} · {resumen.data.hacer} por hacer · {resumen.data.espera} esperando respuesta
+                {resumen.data.atrasados > 0 && <span className="font-semibold text-alerta"> · {resumen.data.atrasados} atrasado{resumen.data.atrasados === 1 ? '' : 's'}</span>}
+              </p>
+            )}
+          </div>
+          <BotonLink href="/seguimiento" variante="contorno" icono="reloj">
+            Ver seguimiento
+          </BotonLink>
+        </div>
+        {casos.data &&
+          (paraHoy.length ? (
+            <div className="flex flex-col gap-2.5">
+              {paraHoy.slice(0, 5).map((c) => (
+                <FilaCaso key={c.id} c={c} />
+              ))}
+              {paraHoy.length > 5 && (
+                <Link href="/seguimiento" className="text-center text-sm text-celeste hover:text-white">
+                  Y {paraHoy.length - 5} más para hoy
+                </Link>
+              )}
+            </div>
+          ) : (
+            <p className="rounded-2xl border border-dashed border-linea-2 px-5 py-5 text-celeste">
+              {casos.data.length ? 'Nada atrasado ni para hoy. ' : 'Todavía no hay casos en seguimiento. '}
+              <Link href="/seguimiento?nuevo=1" className="font-semibold text-white underline-offset-4 hover:underline">
+                Cargar un caso
+              </Link>
+            </p>
+          ))}
       </section>
 
       <section aria-labelledby="ult-t" className="flex flex-col gap-3">

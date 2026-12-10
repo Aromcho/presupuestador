@@ -80,7 +80,7 @@ export interface Template {
   slug: string;
   title: string;
   icon: string;
-  mode: 'SUMA' | 'COMPARATIVA';
+  mode: QuoteMode;
   seIncluye: string[];
   notes: string[];
   sortOrder: number;
@@ -128,7 +128,7 @@ export interface Activity {
   createdAt: string;
 }
 
-export type QuoteMode = 'SUMA' | 'COMPARATIVA';
+export type QuoteMode = 'SUMA' | 'COMPARATIVA' | 'INFORME';
 export type QuoteStatus = 'BORRADOR' | 'ENVIADO' | 'ACEPTADO' | 'RECHAZADO' | 'VENCIDO';
 
 export interface Client {
@@ -183,6 +183,8 @@ export interface Quote {
   seIncluye: string[];
   notes: string[];
   observations: string | null;
+  /** Texto del informe técnico (mode INFORME) */
+  body: string | null;
   dollarSell: number | null;
   dollarAt: string | null;
   sentAt: string | null;
@@ -318,4 +320,57 @@ export interface RecursoMkt {
   edited?: string;
   fileDate?: string;
   usedIn?: string;
+}
+
+// ------------------------------------------------------------------ seguimiento de clientes
+
+export type CasoEstado = 'HACER' | 'ESPERA' | 'AGENDADO' | 'LISTO' | 'DESCARTADO';
+
+export interface CasoFila {
+  id: string;
+  clientId: string | null;
+  quoteId: string | null;
+  asunto: string;
+  proximo: string | null;
+  estado: CasoEstado;
+  /** YYYY-MM-DD (fecha de Argentina) */
+  fecha: string | null;
+  urgente: boolean;
+  asignadoId: string | null;
+  origen: 'MANUAL' | 'PRESUPUESTO' | 'IA';
+  createdBy: string | null;
+  cerradoAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  client: { id: string; name: string; phone: string | null; zone: string | null } | null;
+  quote: { id: string; number: number; numberLabel: string; title: string; status: QuoteStatus; mode: QuoteMode } | null;
+  asignado: { id: string; name: string } | null;
+  ultima: { texto: string; createdAt: string; manual: boolean } | null;
+  novedades: number;
+}
+
+export interface CasoNovedad {
+  id: string;
+  texto: string;
+  manual: boolean;
+  createdAt: string;
+  user: { id: string; name: string } | null;
+}
+
+export interface Caso extends Omit<CasoFila, 'client' | 'quote' | 'ultima' | 'novedades'> {
+  client: Client | null;
+  quote: { id: string; number: number; numberLabel: string; title: string; status: QuoteStatus; mode: QuoteMode; sentAt: string | null } | null;
+  creadoPor: string | null;
+  novedades: CasoNovedad[];
+}
+
+export interface CasosResumen {
+  abiertos: number;
+  hacer: number;
+  espera: number;
+  agendado: number;
+  atrasados: number;
+  hoy: number;
+  urgentes: number;
+  fecha: string;
 }

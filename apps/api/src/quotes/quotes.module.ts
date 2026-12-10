@@ -5,6 +5,7 @@ import { ClientsModule } from '../clients/clients.module';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { SessionGuard } from '../common/guards/session.guard';
 import { CatalogModule } from '../catalog/catalog.module';
+import { SeguimientoModule } from '../seguimiento/seguimiento.module';
 import { PdfService } from './pdf.service';
 import { QuoteQuery, SaveQuoteDto, StatusDto } from './quotes.dto';
 import { QuoteDetail, QuotesService } from './quotes.service';
@@ -12,7 +13,7 @@ import { QuoteDetail, QuotesService } from './quotes.service';
 /** Nombre del archivo: "Presupuesto-Gesetec-Diego-Chervin.pdf" */
 function nombrePdf(q: QuoteDetail) {
   const cliente = (q.client?.name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  return `Presupuesto-Gesetec${cliente ? `-${cliente}` : ''}.pdf`;
+  return `${q.mode === 'INFORME' ? 'Informe' : 'Presupuesto'}-Gesetec${cliente ? `-${cliente}` : ''}.pdf`;
 }
 
 /**
@@ -100,7 +101,7 @@ class PublicQuoteController {
 }
 
 @Module({
-  imports: [ClientsModule, CatalogModule],
+  imports: [ClientsModule, CatalogModule, SeguimientoModule],
   controllers: [QuotesController, PublicQuoteController],
   providers: [QuotesService, PdfService],
   exports: [QuotesService],

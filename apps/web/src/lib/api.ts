@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { del, get, patch, post } from './client-api';
 import type { Dolar, User } from './types';
@@ -44,4 +45,14 @@ export function useAccion<TVars = unknown, TRes = unknown>(opts: {
     },
     onError: (err) => toast.error(err.message),
   });
+}
+
+/** Valor que se actualiza después de un rato sin cambios (para buscar mientras se escribe) */
+export function useDebounce<T>(v: T, ms = 250) {
+  const [d, setD] = useState(v);
+  useEffect(() => {
+    const t = setTimeout(() => setD(v), ms);
+    return () => clearTimeout(t);
+  }, [v, ms]);
+  return d;
 }

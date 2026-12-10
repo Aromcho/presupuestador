@@ -22,7 +22,7 @@ class TemplateDto {
   @IsString() @MinLength(2) @MaxLength(80) name: string;
   @IsString() @MinLength(2) @MaxLength(160) title: string;
   @IsOptional() @IsIn(ICONS) icon?: string;
-  @IsOptional() @IsIn(['SUMA', 'COMPARATIVA']) mode?: QuoteMode;
+  @IsOptional() @IsIn(['SUMA', 'COMPARATIVA', 'INFORME']) mode?: QuoteMode;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(120, { each: true }) seIncluye?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(240, { each: true }) notes?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(40) @ValidateNested({ each: true }) @Type(() => TemplateItemDto) items?: TemplateItemDto[];

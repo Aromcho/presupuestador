@@ -50,7 +50,7 @@ export default function Plantillas() {
                 </span>
                 <span>
                   <span className="titular-medio block text-lg">{t.name}</span>
-                  <span className="text-sm text-humo">{t.mode === 'COMPARATIVA' ? 'Comparativa' : 'Una opción'} · {t.items.length} ítems</span>
+                  <span className="text-sm text-humo">{t.mode === 'INFORME' ? 'Informe (sin precios)' : `${t.mode === 'COMPARATIVA' ? 'Comparativa' : 'Una opción'} · ${t.items.length} ítems`}</span>
                 </span>
               </span>
               {t.seIncluye.length > 0 ? <span className="text-sm text-celeste">Incluye: {t.seIncluye.join(' · ')}</span> : <span className="text-sm text-humo">Sin «Se incluye» cargado</span>}
@@ -187,6 +187,9 @@ function EditarPlantilla({ plantilla, onCerrar }: { plantilla: Template | null; 
           </Chip>
           <Chip activo={f.mode === 'COMPARATIVA'} icono="columnas" onClick={() => set('mode', 'COMPARATIVA')}>
             Comparativa (cada opción con su precio)
+          </Chip>
+          <Chip activo={f.mode === 'INFORME'} icono="doc" onClick={() => set('mode', 'INFORME')}>
+            Informe (texto, sin precios)
           </Chip>
         </div>
 

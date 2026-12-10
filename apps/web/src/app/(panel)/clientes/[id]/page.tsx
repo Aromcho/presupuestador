@@ -4,17 +4,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { FilaPresupuesto } from '@/components/FilaPresupuesto';
+import { FilaCaso } from '@/components/Seguimiento';
 import { Icono } from '@/components/Icono';
 import { Area, Boton, BotonLink, Cabecera, Campo, Cargando, Tarjeta, Vacio } from '@/components/ui';
 import { useAccion, useApi } from '@/lib/api';
 import { waLink } from '@/lib/format';
-import type { Client, Paged, QuoteRow } from '@/lib/types';
+import type { CasoFila, Client, Paged, QuoteRow } from '@/lib/types';
 
 export default function ClientePage() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
   const c = useApi<Client>(['client', id], `/clients/${id}`);
   const presupuestos = useApi<Paged<QuoteRow>>(['quotes', 'cliente', id], `/quotes?clientId=${id}&limit=50`);
+  const casos = useApi<CasoFila[]>(['seguimiento', 'cliente', id], `/seguimiento?vista=todos&clientId=${id}`);
   const [f, setF] = useState<Client | null>(null);
   useEffect(() => {
     if (c.data) setF(c.data);
@@ -55,7 +57,18 @@ export default function ClientePage() {
       />
       <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
         <section className="flex min-w-0 flex-col gap-3">
-          <h2 className="titular-medio text-2xl">Presupuestos</h2>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h2 className="titular-medio text-2xl">Seguimiento</h2>
+            <BotonLink href={`/seguimiento?nuevo=1&cliente=${id}`} variante="contorno" icono="reloj">
+              Nuevo caso
+            </BotonLink>
+          </div>
+          {casos.data && casos.data.length > 0 ? (
+            casos.data.map((k) => <FilaCaso key={k.id} c={k} />)
+          ) : (
+            casos.data && <p className="rounded-2xl border border-dashed border-linea-2 px-5 py-4 text-sm text-celeste">Sin casos en seguimiento. Si tiene algo pendiente, cargalo para que no se pierda.</p>
+          )}
+          <h2 className="titular-medio mt-3 text-2xl">Presupuestos</h2>
           {!presupuestos.data ? (
             <Cargando />
           ) : presupuestos.data.items.length === 0 ? (

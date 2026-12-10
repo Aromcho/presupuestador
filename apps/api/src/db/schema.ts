@@ -6,6 +6,7 @@
 import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -25,7 +26,7 @@ export const currencyEnum = pgEnum('currency', ['ARS', 'USD']);
 /** COSTO_MAS_MARGEN: lista de costo + ganancia · LISTA_MENOS_DESCUENTO: lista al público − beneficio · PRECIO_FIJO: tal cual */
 export const priceRuleEnum = pgEnum('price_rule', ['COSTO_MAS_MARGEN', 'LISTA_MENOS_DESCUENTO', 'PRECIO_FIJO']);
 export const noteRuleEnum = pgEnum('note_rule', ['SIEMPRE', 'SI_PRODUCTOS', 'SI_MANO_DE_OBRA', 'SI_SIN_INSTALACION', 'SI_SERVICIO', 'MANUAL']);
-export const quoteModeEnum = pgEnum('quote_mode', ['SUMA', 'COMPARATIVA']);
+export const quoteModeEnum = pgEnum('quote_mode', ['SUMA', 'COMPARATIVA', 'INFORME']);
 export const quoteStatusEnum = pgEnum('quote_status', ['BORRADOR', 'ENVIADO', 'ACEPTADO', 'RECHAZADO', 'VENCIDO']);
 
 export type Role = (typeof roleEnum.enumValues)[number];
@@ -238,6 +239,8 @@ export const quotes = pgTable(
     seIncluye: textArray('se_incluye'),
     notes: textArray('notes'),
     observations: text('observations'),
+    /** Texto del informe técnico (mode INFORME): se pega tal cual, sin precios */
+    body: text('body'),
     /** Dólar BNA venta usado para calcular los precios en pesos */
     dollarSell: money('dollar_sell'),
     dollarAt: timestamp('dollar_at', { withTimezone: true }),
@@ -343,6 +346,60 @@ export const activity = pgTable(
 );
 
 // ---------------------------------------------------------------- relaciones
+// ------------------------------------------------------------------ seguimiento de clientes
+
+/**
+ * Estado de un caso: qué falta y de quién depende.
+ * HACER = nos toca a nosotros · ESPERA = esperamos al cliente (o a un proveedor) · AGENDADO = tiene día ·
+ * LISTO = resuelto · DESCARTADO = se cayó
+ */
+export const casoEstadoEnum = pgEnum('caso_estado', ['HACER', 'ESPERA', 'AGENDADO', 'LISTO', 'DESCARTADO']);
+/** De dónde salió: cargado a mano, de un presupuesto enviado o (más adelante) de la IA que lee WhatsApp */
+export const casoOrigenEnum = pgEnum('caso_origen', ['MANUAL', 'PRESUPUESTO', 'IA']);
+export type CasoEstado = (typeof casoEstadoEnum.enumValues)[number];
+
+/** Seguimiento de clientes: cada caso abierto con lo que falta hacer (reemplaza la hoja a mano) */
+export const casos = pgTable(
+  'casos',
+  {
+    id: id(),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    quoteId: uuid('quote_id').references(() => quotes.id, { onDelete: 'set null' }),
+    /** De qué se trata: "Instalación caldera Peisa", "Repuestos Tameco" */
+    asunto: text('asunto').notNull(),
+    /** Lo próximo que hay que hacer: "Mandar el presupuesto", "Coordinar el día" */
+    proximo: text('proximo'),
+    estado: casoEstadoEnum('estado').notNull().default('HACER'),
+    /** Para cuándo: el día de la visita o el día para volver a escribirle (fecha de Argentina) */
+    fecha: date('fecha', { mode: 'string' }),
+    urgente: boolean('urgente').notNull().default(false),
+    asignadoId: uuid('asignado_id').references(() => users.id, { onDelete: 'set null' }),
+    origen: casoOrigenEnum('origen').notNull().default('MANUAL'),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    cerradoAt: timestamp('cerrado_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('casos_estado_idx').on(t.estado), index('casos_client_idx').on(t.clientId), index('casos_quote_idx').on(t.quoteId), index('casos_fecha_idx').on(t.fecha)],
+);
+
+/** Novedades de un caso: lo que fue pasando (las escribe el equipo o las deja el sistema) */
+export const casoNovedades = pgTable(
+  'caso_novedades',
+  {
+    id: id(),
+    casoId: uuid('caso_id')
+      .notNull()
+      .references(() => casos.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    texto: text('texto').notNull(),
+    /** false = la dejó el sistema (cambio de estado, presupuesto enviado) */
+    manual: boolean('manual').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [index('caso_novedades_caso_idx').on(t.casoId)],
+);
+
 export const itemsRelations = relations(items, ({ one }) => ({
   brand: one(brands, { fields: [items.brandId], references: [brands.id] }),
   priceList: one(priceLists, { fields: [items.priceListId], references: [priceLists.id] }),
@@ -386,4 +443,16 @@ export const quoteGroupsRelations = relations(quoteGroups, ({ one, many }) => ({
 
 export const quoteItemsRelations = relations(quoteItems, ({ one }) => ({
   group: one(quoteGroups, { fields: [quoteItems.groupId], references: [quoteGroups.id] }),
+}));
+
+export const casosRelations = relations(casos, ({ one, many }) => ({
+  client: one(clients, { fields: [casos.clientId], references: [clients.id] }),
+  quote: one(quotes, { fields: [casos.quoteId], references: [quotes.id] }),
+  asignado: one(users, { fields: [casos.asignadoId], references: [users.id] }),
+  novedades: many(casoNovedades),
+}));
+
+export const casoNovedadesRelations = relations(casoNovedades, ({ one }) => ({
+  caso: one(casos, { fields: [casoNovedades.casoId], references: [casos.id] }),
+  user: one(users, { fields: [casoNovedades.userId], references: [users.id] }),
 }));

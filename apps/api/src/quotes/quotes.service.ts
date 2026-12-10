@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
-import { and, asc, count, desc, eq, gte, ilike, inArray, or, sql, SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, ne, or, sql, SQL } from 'drizzle-orm';
 import { ActivityService } from '../activity/activity.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { ClientsService, digits } from '../clients/clients.module';
@@ -11,6 +11,7 @@ import { CompanyService, PRESUPUESTOS_DEFAULT } from '../company/company.service
 import { Database, InjectDb } from '../db/db.module';
 import { clients, items, media, MediaVariants, PRODUCT_TYPES, QuoteStatus, quoteGroups, quoteItems, quotes, shareLinks, users } from '../db/schema';
 import { ExchangeService } from '../exchange/exchange.service';
+import { SeguimientoService } from '../seguimiento/seguimiento.module';
 import { QuoteQuery, SaveQuoteDto } from './quotes.dto';
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -23,8 +24,9 @@ export const numero = (n: number) => String(n).padStart(4, '0');
 export const lineTotal = (i: Pick<ItemRow, 'unitPrice' | 'qty' | 'discountPct'>) => Math.round(i.unitPrice * Number(i.qty) * (1 - Number(i.discountPct ?? 0) / 100));
 
 /** Enviado y pasada la validez: se muestra como vencido (en la base sigue "ENVIADO") */
-export function effectiveStatus(q: Pick<QuoteRow, 'status' | 'sentAt' | 'validityHours'>): QuoteStatus {
-  if (q.status === 'ENVIADO' && q.sentAt && q.sentAt.getTime() + q.validityHours * 3_600_000 < Date.now()) return 'VENCIDO';
+export function effectiveStatus(q: Pick<QuoteRow, 'status' | 'sentAt' | 'validityHours'> & { mode?: QuoteRow['mode'] }): QuoteStatus {
+  // Un informe no vence
+  if (q.mode !== 'INFORME' && q.status === 'ENVIADO' && q.sentAt && q.sentAt.getTime() + q.validityHours * 3_600_000 < Date.now()) return 'VENCIDO';
   return q.status;
 }
 
@@ -58,6 +60,7 @@ export class QuotesService {
     private readonly exchange: ExchangeService,
     private readonly activity: ActivityService,
     private readonly config: ConfigService,
+    private readonly seguimiento: SeguimientoService,
   ) {}
 
   private get siteUrl() {
@@ -73,7 +76,7 @@ export class QuotesService {
     const expired = sql`${quotes.sentAt} + make_interval(hours => ${quotes.validityHours}) < now()`;
     if (q.status === 'VENCIDO') conds.push(and(eq(quotes.status, 'ENVIADO'), expired));
     else if (q.status === 'ENVIADO') conds.push(and(eq(quotes.status, 'ENVIADO'), sql`not (${expired})`));
-    else if (q.status === 'SEGUIR') conds.push(eq(quotes.status, 'ENVIADO'));
+    else if (q.status === 'SEGUIR') conds.push(eq(quotes.status, 'ENVIADO'), ne(quotes.mode, 'INFORME'));
     else if (q.status) conds.push(eq(quotes.status, q.status));
     if (q.clientId) conds.push(eq(quotes.clientId, q.clientId));
     if (q.q) {
@@ -142,7 +145,8 @@ export class QuotesService {
           seguir: sql<number>`count(*) filter (where ${quotes.status} = 'ENVIADO')::int`,
           borradores: sql<number>`count(*) filter (where ${quotes.status} = 'BORRADOR')::int`,
         })
-        .from(quotes),
+        .from(quotes)
+        .where(ne(quotes.mode, 'INFORME')),
     ]);
     return r;
   }
@@ -216,6 +220,7 @@ export class QuotesService {
           seIncluye: this.cleanList(dto.seIncluye),
           notes: this.cleanList(dto.notes),
           observations: dto.observations?.trim() || null,
+          body: dto.mode === 'INFORME' ? (dto.body ?? '').trim() : null,
           dollarSell: dolar.venta,
           dollarAt: dolar.fecha ? new Date(dolar.fecha) : new Date(),
         })
@@ -224,7 +229,7 @@ export class QuotesService {
       return { id: q.id, number };
     });
     await this.company.set('presupuestos', { proximoNumero: id.number + 1 }, PRESUPUESTOS_DEFAULT);
-    await this.activity.log({ userId: by.id, action: 'crear', entity: 'presupuesto', entityId: id.id, summary: `Armó el presupuesto N° ${numero(id.number)} para ${client.name}` });
+    await this.activity.log({ userId: by.id, action: 'crear', entity: 'presupuesto', entityId: id.id, summary: `Armó ${dto.mode === 'INFORME' ? 'el informe' : 'el presupuesto'} N° ${numero(id.number)} para ${client.name}` });
     return this.detail(id.id);
   }
 
@@ -247,6 +252,7 @@ export class QuotesService {
           seIncluye: this.cleanList(dto.seIncluye),
           notes: this.cleanList(dto.notes),
           observations: dto.observations?.trim() || null,
+          body: dto.mode === 'INFORME' ? (dto.body ?? '').trim() : null,
         })
         .where(eq(quotes.id, id));
       await tx.delete(quoteGroups).where(eq(quoteGroups.quoteId, id));
@@ -265,6 +271,7 @@ export class QuotesService {
       .set({ status: next, ...(next === 'ENVIADO' && !q.sentAt ? { sentAt: new Date() } : {}) })
       .where(eq(quotes.id, id));
     await this.activity.log({ userId: by.id, action: 'editar', entity: 'presupuesto', entityId: id, summary: `Marcó el N° ${numero(q.number)} como ${next.toLowerCase()}` });
+    if (next !== q.status) await this.seguimiento.alResponder(q, next, by).catch(() => undefined);
     return this.detail(id);
   }
 
@@ -283,6 +290,7 @@ export class QuotesService {
         seIncluye: d.seIncluye,
         notes: d.notes,
         observations: d.observations,
+        body: d.body,
         paymentTerms: d.paymentTerms,
         validityHours: d.validityHours,
       },
@@ -338,18 +346,29 @@ export class QuotesService {
     const status = q.status === 'ACEPTADO' || q.status === 'RECHAZADO' ? q.status : 'ENVIADO';
     await this.db.update(quotes).set({ status, sentAt: new Date() }).where(eq(quotes.id, id));
     await this.activity.log({ userId: by.id, action: 'enviar', entity: 'presupuesto', entityId: id, summary: `Mandó el N° ${numero(q.number)}${q.client ? ` a ${q.client.name}` : ''}` });
+    // Queda en seguimiento esperando la respuesta (los informes no)
+    if (q.mode !== 'INFORME' && status === 'ENVIADO') await this.seguimiento.alEnviarPresupuesto({ id, number: q.number, title: q.title, clientId: q.clientId }, by).catch(() => undefined);
 
     const url = `${this.siteUrl}/p/${link.token}`;
     const empresa = await this.company.empresa();
     const nombre = q.client?.name.trim().split(/\s+/)[0] ?? '';
     const horas = q.validityHours;
-    const text = [
-      `Hola${nombre ? ` ${nombre}` : ''}, ¿cómo estás? Te paso el presupuesto de ${empresa.nombre}: ${q.title}.`,
-      '',
-      `Lo podés ver y descargar en PDF acá: ${url}`,
-      '',
-      `Validez: ${horas % 24 === 0 ? `${horas} hs` : `${horas} hs`}. Cualquier consulta, quedo a disposición.`,
-    ].join('\n');
+    const text =
+      q.mode === 'INFORME'
+        ? [
+            `Hola${nombre ? ` ${nombre}` : ''}, ¿cómo estás? Te paso el informe de ${empresa.nombre}: ${q.title}.`,
+            '',
+            `Lo podés ver y descargar en PDF acá: ${url}`,
+            '',
+            'Cualquier consulta, quedo a disposición.',
+          ].join('\n')
+        : [
+            `Hola${nombre ? ` ${nombre}` : ''}, ¿cómo estás? Te paso el presupuesto de ${empresa.nombre}: ${q.title}.`,
+            '',
+            `Lo podés ver y descargar en PDF acá: ${url}`,
+            '',
+            `Validez: ${horas} hs. Cualquier consulta, quedo a disposición.`,
+          ].join('\n');
     const phone = waPhone(q.client?.phone);
     return { url, text, phone, whatsappUrl: `https://wa.me/${phone}?text=${encodeURIComponent(text)}` };
   }
@@ -363,6 +382,11 @@ export class QuotesService {
   // ------------------------------------------------------------ ayudas
 
   private validate(dto: SaveQuoteDto) {
+    if (dto.mode === 'INFORME') {
+      if ((dto.body ?? '').trim().length < 20) throw new BadRequestException('Pegá el texto del informe.');
+      return;
+    }
+    if (!dto.groups.length) throw new BadRequestException('Agregá al menos un equipo o trabajo.');
     const lines = dto.groups.reduce((a, g) => a + g.items.length, 0);
     if (!lines) throw new BadRequestException('Agregá al menos un equipo o trabajo.');
     if (dto.mode === 'SUMA' && dto.groups.length > 1) throw new BadRequestException('Un presupuesto de una sola opción va en un solo grupo.');
@@ -380,6 +404,7 @@ export class QuotesService {
   }
 
   private async insertGroups(tx: Tx, quoteId: string, dto: SaveQuoteDto, photos: Map<string, string>) {
+    if (dto.mode === 'INFORME') return; // el informe no lleva ítems
     const groups = dto.mode === 'SUMA' ? dto.groups.slice(0, 1) : dto.groups.filter((g) => g.items.length);
     for (const [gi, g] of groups.entries()) {
       const label = g.label?.trim() || (dto.mode === 'SUMA' ? 'Presupuesto' : `Opción ${String.fromCharCode(65 + gi)}`);

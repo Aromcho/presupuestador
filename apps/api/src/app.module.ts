@@ -15,6 +15,7 @@ import { HealthController } from './health.controller';
 import { MarketingModule } from './marketing/marketing.module';
 import { MediaModule } from './media/media.module';
 import { QuotesModule } from './quotes/quotes.module';
+import { SeguimientoModule } from './seguimiento/seguimiento.module';
 import { TemplatesModule } from './templates/templates.module';
 import { UsersModule } from './users/users.module';
 
@@ -34,6 +35,7 @@ import { UsersModule } from './users/users.module';
     TemplatesModule,
     ClientsModule,
     QuotesModule,
+    SeguimientoModule,
     MarketingModule,
   ],
   controllers: [HealthController],

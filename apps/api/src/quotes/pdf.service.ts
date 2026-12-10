@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Bloque, bloquesInforme } from './informe';
 import { ConfigService } from '@nestjs/config';
 import { existsSync, readFileSync } from 'fs';
 import { join, resolve } from 'path';
@@ -118,7 +119,7 @@ export class PdfService {
       size: 'A4',
       margins: { top: M, bottom: 20, left: M, right: M },
       bufferPages: true,
-      info: { Title: `Presupuesto · ${empresa.nombre}`, Author: empresa.nombre, Subject: q.title },
+      info: { Title: `${q.mode === 'INFORME' ? 'Informe' : 'Presupuesto'} · ${empresa.nombre}`, Author: empresa.nombre, Subject: q.title },
     });
     for (const [k, w] of Object.entries(FONTS)) doc.registerFont(k, require.resolve(`@fontsource/archivo/files/archivo-latin-${w}-normal.woff`));
     const chunks: Buffer[] = [];
@@ -130,6 +131,9 @@ export class PdfService {
       font('b', 7.5, color).text(t.toUpperCase(), x, y, { characterSpacing: 1.4, lineBreak: false, ...opts });
     };
     const fecha = q.createdAt instanceof Date ? q.createdAt : new Date(q.createdAt);
+    // Informe técnico: mismo diseño, sin precios ni validez (pedido de Leo)
+    const informe = q.mode === 'INFORME';
+    const tipoDoc = informe ? 'Informe' : 'Presupuesto';
     const degrade = (y: number, h: number) => {
       const g = doc.linearGradient(0, y, W, y);
       g.stop(0, C.azul).stop(1, C.rojo);
@@ -145,25 +149,27 @@ export class PdfService {
         // Fecha y validez grandes (pedido de Leo): la fecha se achica sola si no entra
         const rw = 290;
         const rx = W - M - rw;
-        etiqueta('Presupuesto', rx, 26, C.celeste, { width: rw, align: 'right' });
+        etiqueta(informe ? 'Informe técnico' : 'Presupuesto', rx, 26, C.celeste, { width: rw, align: 'right' });
         const ft = fechaLarga(fecha);
         let fs = 23;
         doc.font('x');
         while (fs > 15 && doc.fontSize(fs).widthOfString(ft) > rw) fs -= 0.5;
         font('x', fs, '#ffffff').text(ft, rx, 40, { width: rw, align: 'right', lineBreak: false });
-        const vt = `Válido por ${q.validityHours} horas`;
-        doc.font('x').fontSize(12.5);
-        const ph = 26;
-        const pw = doc.widthOfString(vt) + 30;
-        const px = W - M - pw;
-        doc.roundedRect(px, 76, pw, ph, ph / 2).fill(C.rojo);
-        font('x', 12.5, '#ffffff').text(vt, px, 76 + 7, { width: pw, align: 'center', lineBreak: false });
+        if (!informe) {
+          const vt = `Válido por ${q.validityHours} horas`;
+          doc.font('x').fontSize(12.5);
+          const ph = 26;
+          const pw = doc.widthOfString(vt) + 30;
+          const px = W - M - pw;
+          doc.roundedRect(px, 76, pw, ph, ph / 2).fill(C.rojo);
+          font('x', 12.5, '#ffffff').text(vt, px, 76 + 7, { width: pw, align: 'center', lineBreak: false });
+        }
         degrade(124, 4);
         return 152;
       }
       doc.rect(0, 0, W, 50).fill(C.marino);
       if (logo) doc.image(logo, M, 13, { height: 24 });
-      font('s', 9, C.celeste).text(`Presupuesto · ${fechaLarga(fecha)} · continuación`, W - M - 250, 21, { width: 250, align: 'right', lineBreak: false });
+      font('s', 9, C.celeste).text(`${tipoDoc} · ${fechaLarga(fecha)} · continuación`, W - M - 250, 21, { width: 250, align: 'right', lineBreak: false });
       degrade(50, 3);
       return 74;
     };
@@ -178,7 +184,7 @@ export class PdfService {
 
     // ---------------------------------------------------------- cliente
     const c = q.client;
-    etiqueta('Para', M, y);
+    etiqueta(informe ? 'Dirigido a' : 'Para', M, y);
     font('b', 14).text(c?.name ?? 'Cliente', M, y + 12, { width: CW });
     let yc = doc.y + 2;
     const datos = [c?.phone, c?.zone, c?.address].filter(Boolean).join(' · ');
@@ -196,6 +202,103 @@ export class PdfService {
       y = doc.y;
     }
     y += 14;
+
+    // ---------------------------------------------------------- texto del informe
+    if (informe) {
+      const TXT = '#24314F';
+      /** Texto que puede ocupar más de una página: se corta por oraciones para no pisar el pie */
+      const escribir = (t: string, x: number, w: number, f: Font, size: number) => {
+        const opts = { width: w, lineGap: 2.5 };
+        font(f, size, TXT);
+        if (y + doc.heightOfString(t, opts) <= BOTTOM) {
+          doc.text(t, x, y, opts);
+          y = doc.y;
+          return;
+        }
+        let tramo = '';
+        for (const o of t.split(/(?<=[.!?;])\s+/)) {
+          const prueba = tramo ? `${tramo} ${o}` : o;
+          if (tramo && y + doc.heightOfString(prueba, opts) > BOTTOM) {
+            doc.text(tramo, x, y, opts);
+            doc.addPage();
+            y = encabezado(false);
+            font(f, size, TXT);
+            tramo = o;
+          } else tramo = prueba;
+        }
+        if (tramo) {
+          asegurar(doc.heightOfString(tramo, opts));
+          font(f, size, TXT).text(tramo, x, y, opts);
+          y = doc.y;
+        }
+      };
+      let previo: Bloque['tipo'] | null = null;
+      const bloques = bloquesInforme(q.body ?? '', { titulo: q.title, destinatario: c?.name });
+      for (let bi = 0; bi < bloques.length; bi++) {
+        const bl = bloques[bi];
+        if (bl.tipo === 'dato' && previo !== 'dato') {
+          // Los «Dato: valor» seguidos (lugar, equipos, motivo) van juntos en un recuadro
+          const datos: { clave: string; valor: string }[] = [];
+          for (let k = bi; k < bloques.length && bloques[k].tipo === 'dato'; k++) datos.push(bloques[k] as { clave: string; valor: string });
+          const w = CW - 36;
+          font('r', 11);
+          const alturas = datos.map((d) => doc.heightOfString(`${d.clave}: ${d.valor}`, { width: w, lineGap: 2.5 }) + 5);
+          const alto = alturas.reduce((a, b) => a + b, 0) + 24;
+          if (alto < BOTTOM - 120) {
+            asegurar(alto + 6);
+            doc.roundedRect(M, y, CW, alto, 12).fill(C.fondo);
+            doc.save();
+            doc.roundedRect(M, y, CW, alto, 12).clip();
+            doc.rect(M, y, 4, alto).fill(C.azul);
+            doc.restore();
+            let ty = y + 13;
+            datos.forEach((d, k) => {
+              font('b', 11, C.texto).text(`${d.clave}: `, M + 18, ty, { width: w, lineGap: 2.5, continued: true });
+              font('r', 11, TXT).text(d.valor);
+              ty += alturas[k];
+            });
+            y += alto + 10;
+            bi += datos.length - 1;
+            previo = 'dato';
+            continue;
+          }
+        }
+        if (bl.tipo === 'espacio') {
+          if (previo !== 'titulo') y += 8;
+        } else if (bl.tipo === 'titulo') {
+          const tx = bl.numero ? M + 30 : M + 14;
+          font('x', 13);
+          const h = doc.heightOfString(bl.texto, { width: CW - (tx - M) });
+          if (previo && previo !== 'espacio') y += 8;
+          asegurar(h + 34); // el título no queda solo al pie de la página
+          if (bl.numero) {
+            doc.circle(M + 10.5, y + 8.5, 10.5).fill(C.rojo);
+            font('b', 10, '#ffffff').text(bl.numero, M, y + 3.5, { width: 21, align: 'center', lineBreak: false });
+          } else doc.roundedRect(M, y + 1.5, 4, 14, 2).fill(C.rojo);
+          font('x', 13, C.texto).text(bl.texto, tx, y + 1, { width: CW - (tx - M) });
+          y = doc.y + 8;
+        } else if (bl.tipo === 'dato') {
+          font('r', 11);
+          asegurar(doc.heightOfString(`${bl.clave}: ${bl.valor}`, { width: CW, lineGap: 2.5 }) + 4);
+          font('b', 11, C.texto).text(`${bl.clave}: `, M, y, { width: CW, lineGap: 2.5, continued: true });
+          font('r', 11, TXT).text(bl.valor);
+          y = doc.y + 4;
+        } else if (bl.tipo === 'parrafo') {
+          escribir(bl.texto, M, CW, 'r', 11);
+          y += 4;
+        } else {
+          // viñetas e ítems numerados
+          font('r', 11);
+          asegurar(Math.min(60, doc.heightOfString(bl.texto, { width: CW - 22, lineGap: 2.5 })));
+          if (bl.tipo === 'vineta') doc.circle(M + 6, y + 6.5, 2.6).fill(C.rojo);
+          else font('b', 11, C.azul).text(`${bl.numero}.`, M, y, { width: 20, lineBreak: false });
+          escribir(bl.texto, M + 22, CW - 22, 'r', 11);
+          y += 5;
+        }
+        previo = bl.tipo;
+      }
+      y += 18;
+    }
 
     // ---------------------------------------------------------- ítems
     const filaItem = (i: QuoteDetail['groups'][number]['items'][number]) => {
@@ -250,7 +353,7 @@ export class PdfService {
       y += comparativa ? 10 : 0;
     }
 
-    if (!comparativa) {
+    if (!comparativa && !informe) {
       const total = q.groups.reduce((a, g) => a + g.total, 0);
       asegurar(76);
       y += 14;
