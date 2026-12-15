@@ -11,7 +11,8 @@ import { resolve } from 'path';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // rawBody: el cuerpo tal cual llegó, para comprobar la firma de los avisos de YCloud (WhatsApp)
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   const config = app.get(ConfigService);
 
   app.set('trust proxy', 1);

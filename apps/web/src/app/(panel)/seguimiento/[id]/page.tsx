@@ -192,7 +192,7 @@ export default function CasoPage() {
                     <Icono nombre={n.manual ? 'notas' : 'historial'} className="size-3.5" />
                   </span>
                   <div className="min-w-0 flex-1 pt-0.5">
-                    <p className={n.manual ? 'whitespace-pre-line text-[0.95rem] text-white' : 'text-sm text-celeste'}>{n.texto}</p>
+                    <p className={n.manual ? 'whitespace-pre-line text-[0.95rem] text-white' : 'whitespace-pre-line text-sm text-celeste'}>{n.texto}</p>
                     <p className="mt-0.5 text-xs text-humo">
                       {n.user?.name ?? 'Sistema'} · {hace(n.createdAt)}
                     </p>
@@ -258,7 +258,7 @@ export default function CasoPage() {
 
           <Tarjeta className="flex flex-col gap-2">
             <p className="text-sm text-humo">
-              {k.origen === 'PRESUPUESTO' ? 'Entró solo al mandar el presupuesto' : `Lo cargó ${k.creadoPor ?? 'alguien del equipo'}`} · {hace(k.createdAt)}
+              {k.origen === 'PRESUPUESTO' ? 'Entró solo al mandar el presupuesto' : k.origen === 'WHATSAPP' ? 'Entró solo con un mensaje de WhatsApp' : `Lo cargó ${k.creadoPor ?? 'alguien del equipo'}`} · {hace(k.createdAt)}
             </p>
             {puedeBorrar && (
               <Boton variante="texto" icono="basura" onClick={eliminar} className="justify-start px-0 text-alerta">

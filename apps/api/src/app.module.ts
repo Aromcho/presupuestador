@@ -18,6 +18,7 @@ import { QuotesModule } from './quotes/quotes.module';
 import { SeguimientoModule } from './seguimiento/seguimiento.module';
 import { TemplatesModule } from './templates/templates.module';
 import { UsersModule } from './users/users.module';
+import { WhatsappModule } from './whatsapp/whatsapp.module';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { UsersModule } from './users/users.module';
     QuotesModule,
     SeguimientoModule,
     MarketingModule,
+    WhatsappModule,
   ],
   controllers: [HealthController],
   providers: [

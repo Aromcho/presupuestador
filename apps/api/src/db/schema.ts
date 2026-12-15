@@ -354,8 +354,8 @@ export const activity = pgTable(
  * LISTO = resuelto · DESCARTADO = se cayó
  */
 export const casoEstadoEnum = pgEnum('caso_estado', ['HACER', 'ESPERA', 'AGENDADO', 'LISTO', 'DESCARTADO']);
-/** De dónde salió: cargado a mano, de un presupuesto enviado o (más adelante) de la IA que lee WhatsApp */
-export const casoOrigenEnum = pgEnum('caso_origen', ['MANUAL', 'PRESUPUESTO', 'IA']);
+/** De dónde salió: cargado a mano, de un presupuesto enviado, de un mensaje de WhatsApp o (más adelante) de la IA que lee WhatsApp */
+export const casoOrigenEnum = pgEnum('caso_origen', ['MANUAL', 'PRESUPUESTO', 'IA', 'WHATSAPP']);
 export type CasoEstado = (typeof casoEstadoEnum.enumValues)[number];
 
 /** Seguimiento de clientes: cada caso abierto con lo que falta hacer (reemplaza la hoja a mano) */
@@ -398,6 +398,47 @@ export const casoNovedades = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('caso_novedades_caso_idx').on(t.casoId)],
+);
+
+// ------------------------------------------------------------------ WhatsApp (YCloud)
+
+/** IN = lo escribió el cliente · OUT = lo mandaron desde el celular de Gesetec (eco de la app de WhatsApp Business) */
+export const waDireccionEnum = pgEnum('wa_direccion', ['IN', 'OUT']);
+export type WaDireccion = (typeof waDireccionEnum.enumValues)[number];
+
+/** Mensajes del WhatsApp de Gesetec que llegan por el webhook de YCloud */
+export const whatsappMensajes = pgTable(
+  'whatsapp_mensajes',
+  {
+    id: id(),
+    /** Id del mensaje en WhatsApp: evita guardar dos veces el mismo aviso */
+    wamid: text('wamid').notNull(),
+    direccion: waDireccionEnum('direccion').notNull(),
+    /** Teléfono del cliente, solo dígitos (en los ecos, el destinatario) */
+    telefono: text('telefono').notNull(),
+    /** Nombre del perfil de WhatsApp del cliente (solo en los entrantes) */
+    nombreContacto: text('nombre_contacto'),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    casoId: uuid('caso_id').references(() => casos.id, { onDelete: 'set null' }),
+    /** text, image, audio, video, document, sticker, location… */
+    tipo: text('tipo').notNull(),
+    texto: text('texto'),
+    /** Link del adjunto en YCloud (se baja con YCLOUD_API_KEY, dura 30 días) */
+    adjuntoUrl: text('adjunto_url'),
+    adjuntoMime: text('adjunto_mime'),
+    /** Mensaje al que responde (wamid) */
+    respondeA: text('responde_a'),
+    /** Llegó con el historial que manda WhatsApp al conectar el número */
+    historial: boolean('historial').notNull().default(false),
+    enviadoAt: timestamp('enviado_at', { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('whatsapp_mensajes_wamid_idx').on(t.wamid),
+    index('whatsapp_mensajes_client_idx').on(t.clientId),
+    index('whatsapp_mensajes_telefono_idx').on(t.telefono),
+    index('whatsapp_mensajes_enviado_idx').on(t.enviadoAt),
+  ],
 );
 
 export const itemsRelations = relations(items, ({ one }) => ({

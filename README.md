@@ -63,6 +63,20 @@ Otros comandos: `npm run build` (compila API y panel), `npm run start` (corre lo
 - **Exportar a Excel:** calendario y pendientes con el estado y las notas del panel.
 - Recursos: cada archivo tiene su ID (por ejemplo `A06-012`) y la ruta en la compu de Arom; el ícono copia la ruta.
 
+## WhatsApp → Seguimiento de clientes (YCloud)
+
+El WhatsApp de Gesetec está conectado a YCloud en coexistencia (sigue andando en la app de WhatsApp Business). Cada mensaje llega a `POST /api/webhooks/whatsapp`, se guarda en `whatsapp_mensajes` y mueve el Seguimiento solo:
+
+- **Escribe un cliente** (se lo reconoce por los últimos 8 dígitos del teléfono): queda como novedad en su caso abierto. Si el caso estaba «Esperando respuesta», pasa a «Hay que hacer algo» para hoy. Si no tenía caso abierto, se abre uno («Consulta por WhatsApp»), salvo que se haya cerrado uno en las últimas 24 h.
+- **Le responden desde el celular**: queda como novedad. Si el caso solo estaba para «Responder el WhatsApp», pasa a «Esperando respuesta» por 2 días.
+- Varios mensajes seguidos del mismo lado (30 min) se juntan en una sola novedad.
+- Un número que no es cliente se guarda pero no abre caso, salvo con `WHATSAPP_CASOS_NUEVOS=todos` (lo carga como cliente nuevo).
+- El historial que manda WhatsApp al conectar (`whatsapp.smb.history`) se guarda sin tocar el Seguimiento.
+
+Variables en `apps/api/.env`: `YCLOUD_WEBHOOK_SECRET` (sin esto el webhook no acepta nada), `YCLOUD_API_KEY` (para bajar audios y fotos), `WHATSAPP_CASOS_NUEVOS`.
+En YCloud: Developer → Webhooks → `https://presupuestos.gesetecalderas.com/api/webhooks/whatsapp` con los eventos `whatsapp.inbound_message.received` y `whatsapp.smb.message.echoes` (y `whatsapp.smb.history` si se quiere guardar el historial).
+Para el panel: `GET /api/whatsapp/mensajes?clientId=…|casoId=…` y `GET /api/whatsapp/mensajes/:id/adjunto`.
+
 ## Lo que sigue
 
 - **Entrega 2**: armado del presupuesto en 3 pasos (cliente → equipos y trabajos → revisar y enviar), comparativas, vista previa en vivo, PDF con la marca y envío por WhatsApp. Las tablas ya están en la base (`quotes`, `quote_groups`, `quote_items`, `share_links`).

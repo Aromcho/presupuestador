@@ -21,6 +21,9 @@ const NOMBRE_ESTADO: Record<CasoEstado, string> = {
   DESCARTADO: 'Se cayó',
 };
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
+/** Lo próximo que deja el sistema cuando escribe un cliente por WhatsApp */
+const RESPONDER_WA = 'Responder el WhatsApp';
+const PREFIJO_WA = { IN: 'WhatsApp del cliente: ', OUT: 'WhatsApp de Gesetec: ' } as const;
 
 /** Hoy en Argentina, como YYYY-MM-DD */
 export const hoyAR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
@@ -307,6 +310,67 @@ export class SeguimientoService {
       await this.db.update(casos).set({ estado: 'DESCARTADO', cerradoAt: new Date() }).where(eq(casos.id, c.id));
       await this.db.insert(casoNovedades).values({ casoId: c.id, userId: by.id, texto: `No aceptó el presupuesto N° ${numero(quote.number)}.`, manual: false });
     }
+  }
+
+  // ------------------------------------------------------------ conexión con WhatsApp
+
+  /**
+   * Cada mensaje de WhatsApp (de un cliente conocido) queda como novedad en su caso abierto y lo acomoda:
+   * - Escribe el cliente y el caso estaba «Esperando respuesta» → pasa a «Hay que hacer algo» para hoy.
+   * - Escribe el cliente y no tiene caso abierto → se abre uno nuevo (salvo que se haya cerrado uno en las últimas 24 h).
+   * - Le responden desde el celular y el caso estaba solo para «Responder el WhatsApp» → pasa a «Esperando respuesta».
+   * Varios mensajes seguidos (30 min) del mismo lado se juntan en una sola novedad.
+   * Devuelve el id del caso donde quedó, o null.
+   */
+  async alRecibirWhatsapp(m: { clientId: string; clientName: string; direccion: 'IN' | 'OUT'; resumen: string; enviadoAt: Date }): Promise<string | null> {
+    const [abierto] = await this.db
+      .select()
+      .from(casos)
+      .where(and(eq(casos.clientId, m.clientId), inArray(casos.estado, ABIERTOS)))
+      .orderBy(desc(casos.updatedAt))
+      .limit(1);
+
+    if (!abierto) {
+      if (m.direccion === 'OUT') return null; // escribirle a alguien no abre un caso
+      const [reciente] = await this.db
+        .select({ id: casos.id })
+        .from(casos)
+        .where(and(eq(casos.clientId, m.clientId), sql`${casos.cerradoAt} > now() - interval '24 hours'`))
+        .limit(1);
+      if (reciente) return null; // un «gracias» después de cerrar no abre otro caso
+      const [c] = await this.db
+        .insert(casos)
+        .values({ clientId: m.clientId, asunto: 'Consulta por WhatsApp', proximo: RESPONDER_WA, estado: 'HACER', fecha: hoyAR(), origen: 'WHATSAPP' })
+        .returning({ id: casos.id });
+      await this.db.insert(casoNovedades).values({ casoId: c.id, texto: `${PREFIJO_WA.IN}${m.resumen}`, manual: false, createdAt: m.enviadoAt });
+      await this.activity.log({ action: 'crear', entity: 'caso', entityId: c.id, summary: `Se abrió el caso de ${m.clientName} por un WhatsApp` });
+      return c.id;
+    }
+
+    await this.notaWhatsapp(abierto.id, m.direccion, m.resumen, m.enviadoAt);
+    const set: Partial<typeof casos.$inferInsert> = { updatedAt: new Date() };
+    let cambio: string | null = null;
+    if (m.direccion === 'IN' && abierto.estado === 'ESPERA') {
+      Object.assign(set, { estado: 'HACER', proximo: RESPONDER_WA, fecha: hoyAR() });
+      cambio = `Respondió por WhatsApp. Pasó a «${NOMBRE_ESTADO.HACER}».`;
+    } else if (m.direccion === 'OUT' && abierto.estado === 'HACER' && abierto.proximo === RESPONDER_WA) {
+      Object.assign(set, { estado: 'ESPERA', proximo: 'Esperar la respuesta', fecha: masDias(hoyAR(), 2) });
+      cambio = `Le respondieron por WhatsApp. Pasó a «${NOMBRE_ESTADO.ESPERA}».`;
+    }
+    await this.db.update(casos).set(set).where(eq(casos.id, abierto.id));
+    if (cambio) await this.db.insert(casoNovedades).values({ casoId: abierto.id, texto: cambio, manual: false });
+    return abierto.id;
+  }
+
+  /** Novedad con el mensaje; si la última es del mismo lado y de hace menos de 30 min, se suma ahí */
+  private async notaWhatsapp(casoId: string, direccion: 'IN' | 'OUT', resumen: string, cuando: Date) {
+    const prefijo = PREFIJO_WA[direccion];
+    const [ultima] = await this.db.select().from(casoNovedades).where(eq(casoNovedades.casoId, casoId)).orderBy(desc(casoNovedades.createdAt)).limit(1);
+    if (ultima && !ultima.manual && ultima.texto.startsWith(prefijo) && cuando.getTime() - ultima.createdAt.getTime() < 30 * 60_000 && ultima.texto.length + resumen.length < 1900) {
+      await this.db.update(casoNovedades).set({ texto: `${ultima.texto}\n${resumen}` }).where(eq(casoNovedades.id, ultima.id));
+      return;
+    }
+    await this.db.insert(casoNovedades).values({ casoId, texto: `${prefijo}${resumen}`, manual: false, createdAt: cuando });
   }
 
   // ------------------------------------------------------------ ayudas

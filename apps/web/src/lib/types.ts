@@ -337,7 +337,7 @@ export interface CasoFila {
   fecha: string | null;
   urgente: boolean;
   asignadoId: string | null;
-  origen: 'MANUAL' | 'PRESUPUESTO' | 'IA';
+  origen: 'MANUAL' | 'PRESUPUESTO' | 'IA' | 'WHATSAPP';
   createdBy: string | null;
   cerradoAt: string | null;
   createdAt: string;
