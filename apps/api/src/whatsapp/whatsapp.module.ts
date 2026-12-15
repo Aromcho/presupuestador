@@ -20,13 +20,15 @@ import { ConfigService } from '@nestjs/config';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { IsOptional, IsUUID } from 'class-validator';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import type { Request, Response } from 'express';
 import { ClientsModule, ClientsService } from '../clients/clients.module';
 import { SessionGuard } from '../common/guards/session.guard';
 import { Database, InjectDb } from '../db/db.module';
-import { clients, whatsappMensajes } from '../db/schema';
-import { SeguimientoModule, SeguimientoService } from '../seguimiento/seguimiento.module';
+import { casos, clients, whatsappMensajes } from '../db/schema';
+import { ASUNTO_WA, hoyAR, SeguimientoModule, SeguimientoService } from '../seguimiento/seguimiento.module';
+import { Resumidor } from './resumidor';
+import { Transcriptor } from './transcriptor';
 import { type MensajeEntrante, YCloud } from './ycloud';
 
 const ETIQUETA: Record<string, string> = {
@@ -39,11 +41,17 @@ const ETIQUETA: Record<string, string> = {
   contacts: '(contacto)',
 };
 
-/** Texto corto del mensaje para la novedad del caso */
-export const resumenMensaje = (m: Pick<MensajeEntrante, 'tipo' | 'texto'>) => {
+/** Texto corto del mensaje para la novedad del caso (un audio va con lo que dijo, si se pudo pasar a texto) */
+export const resumenMensaje = (m: { tipo: string; texto?: string | null; transcripcion?: string | null }, max = 600) => {
   const etiqueta = m.tipo === 'text' ? '' : (ETIQUETA[m.tipo] ?? `(${m.tipo})`);
-  return [etiqueta, m.texto?.trim()].filter(Boolean).join(' ').slice(0, 600) || '(mensaje)';
+  const audio = m.tipo === 'audio' ? (m.transcripcion ? m.transcripcion.trim() : m.transcripcion === '' ? 'sin voz' : '') : '';
+  return [etiqueta, m.texto?.trim(), audio].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, max) || '(mensaje)';
 };
+
+/** Cuánto esperar después del último mensaje para releer la charla (varios mensajes seguidos = una sola lectura) */
+const ESPERA_RESUMEN_S = 90;
+/** Cuántos mensajes de la charla lee la IA (los más nuevos) */
+const MENSAJES_RESUMEN = 80;
 
 class MensajesQuery {
   @IsOptional() @IsUUID() clientId?: string;
@@ -56,6 +64,13 @@ export class WhatsappService {
   readonly ycloud: YCloud;
   /** WHATSAPP_CASOS_NUEVOS=todos: un número que no es cliente también se carga como cliente y abre caso */
   private readonly abrirDesconocidos: boolean;
+  private readonly transcriptor: Transcriptor;
+  private readonly resumidor: Resumidor;
+  private readonly esperaResumenMs: number;
+  /** Mensajes de un mismo número se procesan en orden, de a uno */
+  private readonly colas = new Map<string, Promise<void>>();
+  /** Lectura pendiente de cada caso (se corre la hora con cada mensaje nuevo) */
+  private readonly pendientes = new Map<string, NodeJS.Timeout>();
 
   constructor(
     @InjectDb() private readonly db: Database,
@@ -65,7 +80,13 @@ export class WhatsappService {
   ) {
     this.ycloud = new YCloud(config.get<string>('YCLOUD_WEBHOOK_SECRET') || undefined, config.get<string>('YCLOUD_API_KEY') || undefined);
     this.abrirDesconocidos = (config.get<string>('WHATSAPP_CASOS_NUEVOS') ?? '').trim().toLowerCase() === 'todos';
+    this.transcriptor = new Transcriptor({ url: config.get<string>('TRANSCRIPTOR_URL'), token: config.get<string>('TRANSCRIPTOR_TOKEN'), groqKey: config.get<string>('GROQ_API_KEY') });
+    this.resumidor = new Resumidor(config.get<string>('ANTHROPIC_API_KEY') || undefined, config.get<string>('WA_AI_MODEL') || undefined, config.get<string>('ANTHROPIC_BASE_URL') || undefined);
+    const espera = Number(config.get<string>('WA_RESUMEN_ESPERA_S'));
+    this.esperaResumenMs = (Number.isFinite(espera) && espera >= 0 ? espera : ESPERA_RESUMEN_S) * 1000;
     if (!this.ycloud.configurado) this.logger.warn('Falta YCLOUD_WEBHOOK_SECRET: el webhook de WhatsApp no acepta avisos');
+    if (!this.transcriptor.configurado) this.logger.warn('Falta TRANSCRIPTOR_URL y TRANSCRIPTOR_TOKEN (o GROQ_API_KEY): los audios de WhatsApp no se pasan a texto');
+    if (!this.resumidor.configurado) this.logger.warn('Falta ANTHROPIC_API_KEY: la IA no completa el resumen de los casos de WhatsApp');
   }
 
   /** Guarda el mensaje (una sola vez por wamid) y actualiza el seguimiento del cliente */
@@ -94,22 +115,90 @@ export class WhatsappService {
       .onConflictDoNothing({ target: whatsappMensajes.wamid })
       .returning({ id: whatsappMensajes.id });
     if (!guardado) return; // aviso repetido: ya estaba
+    this.logger.log(`Mensaje ${m.direccion === 'IN' ? 'del cliente' : 'de Gesetec'} (${m.tipo})${m.historial ? ' del historial' : ''}${cliente ? '' : ' de un número que no es cliente'}`);
 
     // El historial viejo queda guardado pero no mueve el seguimiento
-    if (!cliente || m.historial) return;
+    if (m.historial) return;
+    // YCloud recibe el OK enseguida; el audio a texto, el seguimiento y la IA siguen aparte, en orden por número
+    const previo = this.colas.get(m.telefono) ?? Promise.resolve();
+    const siguiente = previo.then(() => this.procesar(guardado.id, m, cliente)).catch((err) => this.logger.error(`No se pudo procesar el mensaje: ${(err as Error).message}`));
+    this.colas.set(m.telefono, siguiente);
+    void siguiente.finally(() => {
+      if (this.colas.get(m.telefono) === siguiente) this.colas.delete(m.telefono);
+    });
+  }
+
+  /** Espera a que se termine lo pendiente (para las pruebas y al apagar) */
+  async terminarPendientes() {
+    await Promise.all([...this.colas.values()]);
+  }
+
+  private async procesar(id: string, m: MensajeEntrante, cliente: { id: string; name: string } | null) {
+    let transcripcion: string | null = null;
+    if (m.tipo === 'audio' && m.adjuntoUrl && this.transcriptor.configurado) {
+      const archivo = await this.ycloud.bajarAdjunto(m.adjuntoUrl);
+      if (archivo) {
+        const t = await this.transcriptor.transcribir(archivo.data, m.adjuntoMime ?? archivo.mime);
+        transcripcion = t.ok ? t.texto.slice(0, 8000) : t.motivo === 'ilegible' ? '' : null;
+        if (transcripcion !== null) await this.db.update(whatsappMensajes).set({ transcripcion }).where(eq(whatsappMensajes.id, id));
+      }
+    }
+    if (!cliente) return;
+
+    let casoId: string | null = null;
     try {
-      const casoId = await this.seguimiento.alRecibirWhatsapp({
+      casoId = await this.seguimiento.alRecibirWhatsapp({
         clientId: cliente.id,
         clientName: cliente.name,
         direccion: m.direccion,
-        resumen: resumenMensaje(m),
+        resumen: resumenMensaje({ ...m, transcripcion }),
         enviadoAt: m.enviadoAt,
       });
-      if (casoId) await this.db.update(whatsappMensajes).set({ casoId }).where(eq(whatsappMensajes.id, guardado.id));
+      if (casoId) await this.db.update(whatsappMensajes).set({ casoId }).where(eq(whatsappMensajes.id, id));
     } catch (err) {
       // El mensaje ya quedó guardado: un error del seguimiento no hace que YCloud lo reintente
       this.logger.error(`No se pudo actualizar el seguimiento: ${(err as Error).message}`);
     }
+    if (casoId) this.programarResumen(casoId);
+  }
+
+  /** La IA relee la charla un rato después del último mensaje */
+  private programarResumen(casoId: string) {
+    if (!this.resumidor.configurado) return;
+    clearTimeout(this.pendientes.get(casoId));
+    const t = setTimeout(() => {
+      this.pendientes.delete(casoId);
+      this.resumir(casoId).catch((err) => this.logger.error(`No se pudo resumir el caso: ${(err as Error).message}`));
+    }, this.esperaResumenMs);
+    t.unref();
+    this.pendientes.set(casoId, t);
+  }
+
+  /** Lee la charla del cliente y deja el resumen en el caso; el asunto solo cambia si sigue el que puso el sistema */
+  async resumir(casoId: string) {
+    const caso = await this.db.query.casos.findFirst({ where: eq(casos.id, casoId), with: { client: { columns: { name: true } } } });
+    if (!caso?.clientId) return;
+    const desde = new Date(Date.now() - 60 * 24 * 3600_000);
+    const mensajes = await this.db
+      .select()
+      .from(whatsappMensajes)
+      .where(and(eq(whatsappMensajes.clientId, caso.clientId), gt(whatsappMensajes.enviadoAt, desde)))
+      .orderBy(desc(whatsappMensajes.enviadoAt))
+      .limit(MENSAJES_RESUMEN);
+    if (!mensajes.length) return;
+    const fecha = (d: Date) => d.toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    const charla = mensajes
+      .reverse()
+      .map((x) => `[${fecha(x.enviadoAt)}] ${x.direccion === 'IN' ? 'Cliente' : 'Gesetec'}: ${resumenMensaje(x, 2000)}`)
+      .join('\n');
+    const ficha = [`Cliente: ${caso.client?.name ?? 'sin nombre'}`, `Asunto: ${caso.asunto}`, caso.proximo ? `Lo próximo: ${caso.proximo}` : null].filter(Boolean).join('\n');
+    const r = await this.resumidor.leer(charla, ficha, hoyAR());
+    if (!r) return;
+    const { asunto, ...resumenIa } = r;
+    await this.db.update(casos).set({ resumenIa, resumenIaAt: new Date() }).where(eq(casos.id, casoId));
+    // El asunto solo se completa si sigue el que puso el sistema: lo que cargó alguien a mano no se pisa
+    if (asunto) await this.db.update(casos).set({ asunto }).where(and(eq(casos.id, casoId), eq(casos.asunto, ASUNTO_WA)));
+    this.logger.log(`Resumen del caso actualizado con ${mensajes.length} mensajes`);
   }
 
   async lista(q: MensajesQuery) {

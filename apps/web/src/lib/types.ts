@@ -362,6 +362,9 @@ export interface Caso extends Omit<CasoFila, 'client' | 'quote' | 'ultima' | 'no
   quote: { id: string; number: number; numberLabel: string; title: string; status: QuoteStatus; mode: QuoteMode; sentAt: string | null } | null;
   creadoPor: string | null;
   novedades: CasoNovedad[];
+  /** Lo que la IA saca de la charla de WhatsApp */
+  resumenIa: { pidio: string | null; equipo: string | null; falta: string | null; proximo: string | null } | null;
+  resumenIaAt: string | null;
 }
 
 export interface CasosResumen {

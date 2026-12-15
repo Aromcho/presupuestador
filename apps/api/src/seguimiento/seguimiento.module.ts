@@ -24,6 +24,8 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 /** Lo próximo que deja el sistema cuando escribe un cliente por WhatsApp */
 const RESPONDER_WA = 'Responder el WhatsApp';
 const PREFIJO_WA = { IN: 'WhatsApp del cliente: ', OUT: 'WhatsApp de Gesetec: ' } as const;
+/** Asunto con el que se abre un caso por WhatsApp; la IA lo cambia solo si sigue así */
+export const ASUNTO_WA = 'Consulta por WhatsApp';
 
 /** Hoy en Argentina, como YYYY-MM-DD */
 export const hoyAR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
@@ -340,7 +342,7 @@ export class SeguimientoService {
       if (reciente) return null; // un «gracias» después de cerrar no abre otro caso
       const [c] = await this.db
         .insert(casos)
-        .values({ clientId: m.clientId, asunto: 'Consulta por WhatsApp', proximo: RESPONDER_WA, estado: 'HACER', fecha: hoyAR(), origen: 'WHATSAPP' })
+        .values({ clientId: m.clientId, asunto: ASUNTO_WA, proximo: RESPONDER_WA, estado: 'HACER', fecha: hoyAR(), origen: 'WHATSAPP' })
         .returning({ id: casos.id });
       await this.db.insert(casoNovedades).values({ casoId: c.id, texto: `${PREFIJO_WA.IN}${m.resumen}`, manual: false, createdAt: m.enviadoAt });
       await this.activity.log({ action: 'crear', entity: 'caso', entityId: c.id, summary: `Se abrió el caso de ${m.clientName} por un WhatsApp` });

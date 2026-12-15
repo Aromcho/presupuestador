@@ -358,6 +358,14 @@ export const casoEstadoEnum = pgEnum('caso_estado', ['HACER', 'ESPERA', 'AGENDAD
 export const casoOrigenEnum = pgEnum('caso_origen', ['MANUAL', 'PRESUPUESTO', 'IA', 'WHATSAPP']);
 export type CasoEstado = (typeof casoEstadoEnum.enumValues)[number];
 
+/** Resumen de la charla de WhatsApp que arma la IA (no pisa nada cargado a mano) */
+export interface ResumenIa {
+  pidio: string | null;
+  equipo: string | null;
+  falta: string | null;
+  proximo: string | null;
+}
+
 /** Seguimiento de clientes: cada caso abierto con lo que falta hacer (reemplaza la hoja a mano) */
 export const casos = pgTable(
   'casos',
@@ -377,6 +385,9 @@ export const casos = pgTable(
     origen: casoOrigenEnum('origen').notNull().default('MANUAL'),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
     cerradoAt: timestamp('cerrado_at', { withTimezone: true }),
+    /** Lo que la IA saca de la charla de WhatsApp: qué pidió, qué equipo tiene, qué falta y el próximo paso */
+    resumenIa: jsonb('resumen_ia').$type<ResumenIa>(),
+    resumenIaAt: timestamp('resumen_ia_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -423,6 +434,8 @@ export const whatsappMensajes = pgTable(
     /** text, image, audio, video, document, sticker, location… */
     tipo: text('tipo').notNull(),
     texto: text('texto'),
+    /** Audio pasado a texto ('' = no se entendía nada) */
+    transcripcion: text('transcripcion'),
     /** Link del adjunto en YCloud (se baja con YCLOUD_API_KEY, dura 30 días) */
     adjuntoUrl: text('adjunto_url'),
     adjuntoMime: text('adjunto_mime'),

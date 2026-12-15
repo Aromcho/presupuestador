@@ -171,6 +171,30 @@ export default function CasoPage() {
             </div>
           </Tarjeta>
 
+          {k.resumenIa && (
+            <Tarjeta className="flex flex-col gap-3">
+              <div>
+                <p className="titular-medio text-xl">Lo que surge del WhatsApp</p>
+                <p className="text-sm text-celeste">Lo arma la IA leyendo la charla, audios incluidos. Se actualiza solo con cada mensaje{k.resumenIaAt ? ` · ${hace(k.resumenIaAt)}` : ''}.</p>
+              </div>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {(
+                  [
+                    ['Qué pidió', k.resumenIa.pidio],
+                    ['Equipo', k.resumenIa.equipo],
+                    ['Qué falta', k.resumenIa.falta],
+                    ['Próximo paso', k.resumenIa.proximo],
+                  ] as const
+                ).map(([t, v]) => (
+                  <div key={t} className="min-w-0">
+                    <dt className="text-xs text-humo">{t}</dt>
+                    <dd className={v ? 'text-[0.95rem] text-white' : 'text-sm text-humo'}>{v ?? 'No se dijo todavía'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Tarjeta>
+          )}
+
           <Tarjeta className="flex flex-col gap-4">
             <div>
               <p className="titular-medio text-xl">Novedades</p>

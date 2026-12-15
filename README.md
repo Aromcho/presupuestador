@@ -77,6 +77,8 @@ Variables en `apps/api/.env`: `YCLOUD_WEBHOOK_SECRET` (sin esto el webhook no ac
 En YCloud: Developer → Webhooks → `https://presupuestos.gesetecalderas.com/api/webhooks/whatsapp` con los eventos `whatsapp.inbound_message.received` y `whatsapp.smb.message.echoes` (y `whatsapp.smb.history` si se quiere guardar el historial).
 Para el panel: `GET /api/whatsapp/mensajes?clientId=…|casoId=…` y `GET /api/whatsapp/mensajes/:id/adjunto`.
 
+**Resumen automático del caso.** Los audios (del cliente y los que se mandan desde el celular) se pasan a texto con el Whisper del servidor (`TRANSCRIPTOR_URL` + `TRANSCRIPTOR_TOKEN`, el mismo `martino-transcriptor`; `GROQ_API_KEY` de respaldo) y entran a la novedad con lo que dicen. Un minuto y medio después del último mensaje, Claude (`ANTHROPIC_API_KEY`, `claude-haiku-5-5` salvo `WA_AI_MODEL`) relee la charla y deja en el caso qué pidió, qué equipo tiene, qué falta y el próximo paso (campo `resumen_ia`, se ve en la ficha). Si el caso sigue con el asunto «Consulta por WhatsApp», también lo completa; un asunto cargado a mano no se toca. Sin estas claves todo lo demás anda igual y al arrancar queda un aviso en los logs.
+
 ## Lo que sigue
 
 - **Entrega 2**: armado del presupuesto en 3 pasos (cliente → equipos y trabajos → revisar y enviar), comparativas, vista previa en vivo, PDF con la marca y envío por WhatsApp. Las tablas ya están en la base (`quotes`, `quote_groups`, `quote_items`, `share_links`).
