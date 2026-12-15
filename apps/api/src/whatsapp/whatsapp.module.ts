@@ -236,6 +236,8 @@ export class WhatsappService {
 @Controller('webhooks')
 @SkipThrottle()
 class WhatsappWebhookController {
+  private readonly logger = new Logger('WhatsApp · webhook');
+
   constructor(private readonly svc: WhatsappService) {}
 
   @Post('whatsapp')
@@ -243,8 +245,18 @@ class WhatsappWebhookController {
   @ApiExcludeEndpoint()
   async webhook(@Req() req: RawBodyRequest<Request>) {
     const yc = this.svc.ycloud;
-    if (!yc.configurado) throw new NotFoundException();
-    if (!req.rawBody || !yc.verificarFirma(req.rawBody, req.headers)) throw new UnauthorizedException('Firma inválida');
+    const crudo = (req.body as { type?: unknown } | undefined)?.type;
+    const tipo = typeof crudo === 'string' ? crudo.replace(/[^\w.-]/g, '').slice(0, 80) || '?' : 'sin tipo';
+    this.logger.log(`Llegó un aviso (${tipo})`);
+    if (!yc.configurado) {
+      this.logger.warn(`Aviso rechazado (${tipo}): falta YCLOUD_WEBHOOK_SECRET`);
+      throw new NotFoundException();
+    }
+    const motivo = yc.motivoRechazo(req.rawBody, req.headers);
+    if (motivo) {
+      this.logger.warn(`Aviso rechazado (${tipo}): ${motivo}`);
+      throw new UnauthorizedException('Firma inválida');
+    }
     const m = yc.leer(req.body);
     if (m) await this.svc.recibir(m);
     return { ok: true };

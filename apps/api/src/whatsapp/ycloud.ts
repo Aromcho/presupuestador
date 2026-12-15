@@ -55,18 +55,27 @@ export class YCloud {
   }
 
   verificarFirma(cuerpo: Buffer, encabezados: Encabezados): boolean {
-    if (!this.secreto) return false;
+    return this.motivoRechazo(cuerpo, encabezados) === null;
+  }
+
+  /** Por qué se rechaza la firma de un aviso (null si está bien). Nunca incluye el secreto, la firma ni el cuerpo. */
+  motivoRechazo(cuerpo: Buffer | undefined, encabezados: Encabezados): string | null {
+    if (!this.secreto) return 'falta YCLOUD_WEBHOOK_SECRET';
+    if (!cuerpo) return 'no llegó el cuerpo crudo (rawBody)';
     const h = encabezados['ycloud-signature'];
     const valor = (Array.isArray(h) ? h[0] : h)?.trim();
-    if (!valor) return false;
+    if (!valor) return 'falta el encabezado YCloud-Signature';
     const partes = new Map(valor.split(',').map((p) => p.trim().split('=', 2) as [string, string]));
     const t = partes.get('t');
     const s = partes.get('s');
-    if (!t || !/^\d{9,11}$/.test(t) || !s || !/^[0-9a-f]{64}$/i.test(s)) return false;
-    if (Math.abs(this.ahora() / 1000 - Number(t)) > MAX_AGE_S) return false;
+    if (!t || !/^\d{9,11}$/.test(t) || !s || !/^[0-9a-f]{64}$/i.test(s)) return 'el encabezado YCloud-Signature no tiene el formato t=...,s=...';
+    const dif = Math.round(this.ahora() / 1000 - Number(t));
+    if (Math.abs(dif) > MAX_AGE_S) return `la hora de la firma está corrida ${dif} s (máximo ${MAX_AGE_S} s)`;
     const esperada = createHmac('sha256', this.secreto).update(`${t}.`).update(cuerpo).digest();
     const recibida = Buffer.from(s, 'hex');
-    return recibida.length === esperada.length && timingSafeEqual(recibida, esperada);
+    if (recibida.length !== esperada.length || !timingSafeEqual(recibida, esperada))
+      return 'la firma no coincide (¿YCLOUD_WEBHOOK_SECRET distinto al del webhook en YCloud?)';
+    return null;
   }
 
   /** El mensaje del aviso, o null si es un evento que no se guarda */
