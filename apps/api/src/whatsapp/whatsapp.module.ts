@@ -186,16 +186,24 @@ export class WhatsappService {
       .orderBy(desc(whatsappMensajes.enviadoAt))
       .limit(MENSAJES_RESUMEN);
     if (!mensajes.length) return;
-    const fecha = (d: Date) => d.toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+    const formatearFecha = (d: Date) => d.toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
     const charla = mensajes
       .reverse()
-      .map((x) => `[${fecha(x.enviadoAt)}] ${x.direccion === 'IN' ? 'Cliente' : 'Gesetec'}: ${resumenMensaje(x, 2000)}`)
+      .map((x) => `[${formatearFecha(x.enviadoAt)}] ${x.direccion === 'IN' ? 'Cliente' : 'Gesetec'}: ${resumenMensaje(x, 2000)}`)
       .join('\n');
-    const ficha = [`Cliente: ${caso.client?.name ?? 'sin nombre'}`, `Asunto: ${caso.asunto}`, caso.proximo ? `Lo próximo: ${caso.proximo}` : null].filter(Boolean).join('\n');
+    const ficha = [
+      `Cliente: ${caso.client?.name ?? 'sin nombre'}`,
+      `Asunto: ${caso.asunto}`,
+      `Estado actual: ${caso.estado}`,
+      caso.fecha ? `Fecha actual: ${caso.fecha}` : null,
+      caso.proximo ? `Lo próximo: ${caso.proximo}` : null,
+    ].filter(Boolean).join('\n');
     const r = await this.resumidor.leer(charla, ficha, hoyAR());
     if (!r) return;
     const { asunto, ...resumenIa } = r;
-    await this.db.update(casos).set({ resumenIa, resumenIaAt: new Date() }).where(eq(casos.id, casoId));
+    const { estado, fecha, ...datosResumen } = resumenIa;
+    await this.db.update(casos).set({ resumenIa: datosResumen, resumenIaAt: new Date() }).where(eq(casos.id, casoId));
+    if (estado) await this.seguimiento.alLeerWhatsapp(casoId, caso.estado, estado, fecha);
     // El asunto solo se completa si sigue el que puso el sistema: lo que cargó alguien a mano no se pisa
     if (asunto) await this.db.update(casos).set({ asunto }).where(and(eq(casos.id, casoId), eq(casos.asunto, ASUNTO_WA)));
     this.logger.log(`Resumen del caso actualizado con ${mensajes.length} mensajes`);
@@ -259,6 +267,9 @@ class WhatsappWebhookController {
     }
     const m = yc.leer(req.body);
     if (m) await this.svc.recibir(m);
+    else if (['whatsapp.inbound_message.received', 'whatsapp.smb.message.echoes', 'whatsapp.smb.history'].includes(tipo)) {
+      this.logger.warn(`Aviso ${tipo} recibido sin un mensaje procesable`);
+    }
     return { ok: true };
   }
 }

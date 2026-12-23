@@ -364,6 +364,29 @@ export class SeguimientoService {
     return abierto.id;
   }
 
+  /** La IA solo puede cambiar el estado de casos creados por WhatsApp y que sigan abiertos. */
+  async alLeerWhatsapp(casoId: string, estadoActual: CasoEstado, estadoNuevo: CasoEstado, fecha: string | null) {
+    if (estadoActual === estadoNuevo || (estadoNuevo === 'AGENDADO' && !fecha) || !ABIERTOS.includes(estadoActual)) return false;
+    const cerrado = estadoNuevo === 'LISTO' || estadoNuevo === 'DESCARTADO';
+    const [actualizado] = await this.db
+      .update(casos)
+      .set({
+        estado: estadoNuevo,
+        ...(estadoNuevo === 'AGENDADO' ? { fecha } : {}),
+        cerradoAt: cerrado ? new Date() : null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(casos.id, casoId), eq(casos.origen, 'WHATSAPP'), eq(casos.estado, estadoActual)))
+      .returning({ id: casos.id });
+    if (!actualizado) return false;
+    await this.db.insert(casoNovedades).values({
+      casoId,
+      texto: `La IA pasó el seguimiento a «${NOMBRE_ESTADO[estadoNuevo]}».`,
+      manual: false,
+    });
+    return true;
+  }
+
   /** Novedad con el mensaje; si la última es del mismo lado y de hace menos de 30 min, se suma ahí */
   private async notaWhatsapp(casoId: string, direccion: 'IN' | 'OUT', resumen: string, cuando: Date) {
     const prefijo = PREFIJO_WA[direccion];
