@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  Body,
   Controller,
   Get,
   HttpCode,
@@ -19,10 +21,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import { IsOptional, IsUUID } from 'class-validator';
-import { and, desc, eq, gt, isNull, sql, type SQL } from 'drizzle-orm';
+import { IsBoolean, IsOptional, IsUUID, Matches } from 'class-validator';
+import { and, desc, eq, gt, gte, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Request, Response } from 'express';
 import { ClientsModule, ClientsService } from '../clients/clients.module';
+import { Roles } from '../common/decorators/roles.decorator';
 import { SessionGuard } from '../common/guards/session.guard';
 import { Database, InjectDb } from '../db/db.module';
 import { casos, clients, whatsappMensajes } from '../db/schema';
@@ -62,6 +65,18 @@ const MENSAJES_RESUMEN = 80;
 class MensajesQuery {
   @IsOptional() @IsUUID() clientId?: string;
   @IsOptional() @IsUUID() casoId?: string;
+}
+
+class SinCasoQuery {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) desde: string;
+}
+
+class SinCasoDto {
+  @Matches(/^\d{8,20}$/) telefono: string;
+  /** false = solo muestra qué haría */
+  @IsBoolean() abrir: boolean;
+  /** Cliente ya cargado sin teléfono al que pertenece este número */
+  @IsOptional() @IsUUID() clientId?: string;
 }
 
 @Injectable()
@@ -167,7 +182,12 @@ export class WhatsappService {
     }
     if (!cliente) {
       if (m.direccion === 'IN' && this.nuevos === 'ia' && this.resumidor.configurado)
-        this.programar(`tel:${m.telefono}`, () => this.encolar(m.telefono, () => this.leerNumeroNuevo(m.telefono)));
+        this.programar(`tel:${m.telefono}`, () =>
+          this.encolar(m.telefono, async () => {
+            const { resultado } = await this.leerNumeroNuevo(m.telefono);
+            this.logger.log(`Número nuevo: ${resultado}`);
+          }),
+        );
       return;
     }
 
@@ -211,31 +231,29 @@ export class WhatsappService {
    * cliente y abre el caso. Proveedores, conocidos, saludos y publicidad quedan guardados sin caso.
    * Si la IA falla se abre igual: es peor perder una consulta que tener un caso de más.
    */
-  private async leerNumeroNuevo(telefono: string) {
-    if (await this.clientePorTelefono(telefono)) return; // lo cargaron a mano mientras tanto: el próximo mensaje entra solo
+  private async leerNumeroNuevo(telefono: string, manual?: { abrir: boolean; clientId?: string }) {
+    if (await this.clientePorTelefono(telefono)) return { resultado: 'ya es cliente' }; // el próximo mensaje entra solo
     const mensajes = await this.charla(eq(whatsappMensajes.telefono, telefono));
     const entrantes = mensajes.filter((x) => x.direccion === 'IN');
-    if (!entrantes.length) return;
+    if (!entrantes.length) return { resultado: 'no escribió nada' };
     const contacto = [...entrantes].reverse().find((x) => x.nombreContacto?.trim())?.nombreContacto?.trim() ?? null;
 
     const r = await this.resumidor.leerNuevo(this.textoCharla(mensajes), contacto, hoyAR());
-    if (r && !r.esCliente) {
-      this.logger.log('Número nuevo: no es una consulta, queda guardado sin caso');
-      return;
-    }
-    if (r?.estado === 'LISTO' || r?.estado === 'DESCARTADO') {
-      this.logger.log('Número nuevo: la charla ya está cerrada, queda guardada sin caso');
-      return;
-    }
+    const leido = { contacto, lectura: r };
+    if (manual && !manual.abrir) return { resultado: 'vista previa', ...leido };
+    if (manual && !r) return { resultado: 'la IA no respondió', ...leido };
+    // A mano ya se revisó en la vista previa: se abre aunque la IA dude
+    if (!manual && r && !r.esCliente) return { resultado: 'no es una consulta, queda guardado sin caso', ...leido };
+    if (!manual && (r?.estado === 'LISTO' || r?.estado === 'DESCARTADO')) return { resultado: 'la charla ya está cerrada, queda guardada sin caso', ...leido };
 
-    const cargado = await this.clienteSinTelefono(contacto);
+    const cargado = manual?.clientId ? await this.clientsSvc.byId(manual.clientId) : await this.clienteSinTelefono(contacto);
+    if (manual?.clientId && (cargado?.phone ?? '').replace(/\D/g, '').length >= 8) throw new BadRequestException('Ese cliente ya tiene otro teléfono.');
     const cliente = cargado
       ? await this.clientsSvc.upsert({ id: cargado.id, name: cargado.name, phone: `+${telefono}` })
       : await this.clientsSvc.upsert({ name: r?.nombre ?? contacto ?? `+${telefono}`, phone: `+${telefono}`, zone: r?.zona ?? undefined });
 
-    const hace24h = Date.now() - 24 * 3600_000;
     const ultimo = entrantes[entrantes.length - 1];
-    const recientes = entrantes.filter((x) => x === ultimo || x.enviadoAt.getTime() > hace24h);
+    const recientes = entrantes.filter((x) => x.enviadoAt.getTime() > ultimo.enviadoAt.getTime() - 24 * 3600_000);
     const casoId = await this.seguimiento.abrirPorWhatsapp({
       clientId: cliente.id,
       clientName: cliente.name,
@@ -244,7 +262,29 @@ export class WhatsappService {
       lectura: r,
     });
     await this.db.update(whatsappMensajes).set({ clientId: cliente.id, casoId }).where(and(eq(whatsappMensajes.telefono, telefono), isNull(whatsappMensajes.clientId)));
-    this.logger.log(`Número nuevo: caso abierto${cargado ? ' (ya estaba cargado sin teléfono)' : ''}${r ? '' : ' sin leer la charla, la IA no respondió'}`);
+    return { resultado: `caso abierto${cargado ? ' (ya estaba cargado sin teléfono)' : ''}${r ? '' : ' sin leer la charla, la IA no respondió'}`, casoId, ...leido };
+  }
+
+  /** Números que escribieron desde una fecha y no son clientes: lo que quedó fuera del Seguimiento */
+  async sinCaso(desde: string) {
+    return this.db
+      .select({
+        telefono: whatsappMensajes.telefono,
+        contacto: sql<string | null>`max(${whatsappMensajes.nombreContacto})`,
+        mensajes: sql<number>`count(*)::int`,
+        ultimo: sql<string>`max(${whatsappMensajes.enviadoAt})`,
+      })
+      .from(whatsappMensajes)
+      .where(and(isNull(whatsappMensajes.clientId), eq(whatsappMensajes.direccion, 'IN'), eq(whatsappMensajes.historial, false), gte(whatsappMensajes.enviadoAt, new Date(`${desde}T00:00:00-03:00`))))
+      .groupBy(whatsappMensajes.telefono)
+      .orderBy(desc(sql`max(${whatsappMensajes.enviadoAt})`));
+  }
+
+  /** Lee uno de esos números y muestra qué haría, o le abre el caso. Va en la misma cola que sus mensajes. */
+  leerSinCaso(dto: SinCasoDto) {
+    return new Promise<Awaited<ReturnType<WhatsappService['leerNumeroNuevo']>>>((ok, mal) => {
+      this.encolar(dto.telefono, () => this.leerNumeroNuevo(dto.telefono, dto).then(ok, mal));
+    });
   }
 
   /** Mensajes de los últimos 60 días, del más viejo al más nuevo */
@@ -375,6 +415,16 @@ class WhatsappController {
   /** Mensajes guardados, del más nuevo al más viejo (por cliente o por caso) */
   @Get('mensajes') lista(@Query() q: MensajesQuery) {
     return this.svc.lista(q);
+  }
+
+  /** Números que escribieron desde una fecha y quedaron sin caso */
+  @Get('sin-caso') @Roles('ADMIN') sinCaso(@Query() q: SinCasoQuery) {
+    return this.svc.sinCaso(q.desde);
+  }
+
+  /** La IA lee la charla de uno de esos números: con abrir=false solo muestra qué haría */
+  @Post('sin-caso') @HttpCode(200) @Roles('ADMIN') leerSinCaso(@Body() dto: SinCasoDto) {
+    return this.svc.leerSinCaso(dto);
   }
 
   /** Audio, foto o archivo de un mensaje (se baja de YCloud en el momento) */
