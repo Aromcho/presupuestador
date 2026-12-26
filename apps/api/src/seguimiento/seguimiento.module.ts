@@ -9,7 +9,7 @@ import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorat
 import { SessionGuard } from '../common/guards/session.guard';
 import { tokens } from '../common/utils/text';
 import { Database, InjectDb } from '../db/db.module';
-import { CasoEstado, casoNovedades, casos, clients, quotes, users } from '../db/schema';
+import { CasoEstado, casoNovedades, casos, clients, quotes, type ResumenIa, users } from '../db/schema';
 
 const ESTADOS = ['HACER', 'ESPERA', 'AGENDADO', 'LISTO', 'DESCARTADO'] as const;
 const ABIERTOS: CasoEstado[] = ['HACER', 'ESPERA', 'AGENDADO'];
@@ -23,6 +23,7 @@ const NOMBRE_ESTADO: Record<CasoEstado, string> = {
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 /** Lo próximo que deja el sistema cuando escribe un cliente por WhatsApp */
 const RESPONDER_WA = 'Responder el WhatsApp';
+const ESPERAR_WA = 'Esperar la respuesta';
 const PREFIJO_WA = { IN: 'WhatsApp del cliente: ', OUT: 'WhatsApp de Gesetec: ' } as const;
 /** Asunto con el que se abre un caso por WhatsApp; la IA lo cambia solo si sigue así */
 export const ASUNTO_WA = 'Consulta por WhatsApp';
@@ -356,7 +357,7 @@ export class SeguimientoService {
       Object.assign(set, { estado: 'HACER', proximo: RESPONDER_WA, fecha: hoyAR() });
       cambio = `Respondió por WhatsApp. Pasó a «${NOMBRE_ESTADO.HACER}».`;
     } else if (m.direccion === 'OUT' && abierto.estado === 'HACER' && abierto.proximo === RESPONDER_WA) {
-      Object.assign(set, { estado: 'ESPERA', proximo: 'Esperar la respuesta', fecha: masDias(hoyAR(), 2) });
+      Object.assign(set, { estado: 'ESPERA', proximo: ESPERAR_WA, fecha: masDias(hoyAR(), 2) });
       cambio = `Le respondieron por WhatsApp. Pasó a «${NOMBRE_ESTADO.ESPERA}».`;
     }
     await this.db.update(casos).set(set).where(eq(casos.id, abierto.id));
@@ -364,23 +365,76 @@ export class SeguimientoService {
     return abierto.id;
   }
 
-  /** La IA solo puede cambiar el estado de casos creados por WhatsApp y que sigan abiertos. */
-  async alLeerWhatsapp(casoId: string, estadoActual: CasoEstado, estadoNuevo: CasoEstado, fecha: string | null) {
-    if (estadoActual === estadoNuevo || (estadoNuevo === 'AGENDADO' && !fecha) || !ABIERTOS.includes(estadoActual)) return false;
-    const cerrado = estadoNuevo === 'LISTO' || estadoNuevo === 'DESCARTADO';
+  /**
+   * Un número nuevo que la IA leyó como consulta: abre su caso con lo que surge de la charla.
+   * Si el cliente ya tenía uno abierto (estaba cargado a mano, sin teléfono), el mensaje va ahí.
+   */
+  async abrirPorWhatsapp(m: {
+    clientId: string;
+    clientName: string;
+    resumen: string;
+    enviadoAt: Date;
+    lectura: (ResumenIa & { asunto: string | null; estado: CasoEstado | null; fecha: string | null }) | null;
+  }): Promise<string | null> {
+    const [abierto] = await this.db
+      .select({ id: casos.id })
+      .from(casos)
+      .where(and(eq(casos.clientId, m.clientId), inArray(casos.estado, ABIERTOS)))
+      .limit(1);
+    if (abierto) return this.alRecibirWhatsapp({ ...m, direccion: 'IN' });
+
+    const l = m.lectura;
+    const estado = l?.estado && ABIERTOS.includes(l.estado) && (l.estado !== 'AGENDADO' || l.fecha) ? l.estado : 'HACER';
+    const [c] = await this.db
+      .insert(casos)
+      .values({
+        clientId: m.clientId,
+        asunto: l?.asunto ?? ASUNTO_WA,
+        proximo: l?.proximo ?? (estado === 'ESPERA' ? ESPERAR_WA : RESPONDER_WA),
+        estado,
+        fecha: this.fechaPara(estado, l?.fecha ?? null),
+        origen: 'WHATSAPP',
+        ...(l ? { resumenIa: { pidio: l.pidio, equipo: l.equipo, falta: l.falta, proximo: l.proximo }, resumenIaAt: new Date() } : {}),
+      })
+      .returning({ id: casos.id });
+    await this.db.insert(casoNovedades).values({ casoId: c.id, texto: `${PREFIJO_WA.IN}${m.resumen}`, manual: false, createdAt: m.enviadoAt });
+    await this.activity.log({ action: 'crear', entity: 'caso', entityId: c.id, summary: `Se abrió el caso de ${m.clientName} por un WhatsApp` });
+    return c.id;
+  }
+
+  /** Para cuándo queda un caso de WhatsApp según de quién depende */
+  private fechaPara(estado: CasoEstado, acordada: string | null) {
+    return estado === 'AGENDADO' ? acordada : estado === 'ESPERA' ? masDias(hoyAR(), 2) : hoyAR();
+  }
+
+  /**
+   * La IA solo puede cambiar casos creados por WhatsApp y que sigan abiertos. El estado, lo próximo y la fecha van juntos,
+   * así no queda «Esperando» con «Responder el WhatsApp» atrasado. Lo próximo que escribió alguien a mano no se pisa.
+   */
+  async alLeerWhatsapp(
+    caso: { id: string; estado: CasoEstado; proximo: string | null; resumenIa: ResumenIa | null },
+    lectura: { estado: CasoEstado | null; fecha: string | null; proximo: string | null },
+  ) {
+    if (!ABIERTOS.includes(caso.estado)) return false;
+    const estadoNuevo = lectura.estado && (lectura.estado !== 'AGENDADO' || lectura.fecha) ? lectura.estado : caso.estado;
+    const cambia = estadoNuevo !== caso.estado;
+    const cerrado = !ABIERTOS.includes(estadoNuevo);
+    const delSistema = !caso.proximo || [RESPONDER_WA, ESPERAR_WA].includes(caso.proximo) || caso.proximo === caso.resumenIa?.proximo;
+    const porDefecto = estadoNuevo === 'HACER' ? RESPONDER_WA : estadoNuevo === 'ESPERA' ? ESPERAR_WA : null;
+    const proximo = delSistema && !cerrado ? (lectura.proximo ?? (cambia ? porDefecto : null)) : null;
+    if (!cambia && (!proximo || proximo === caso.proximo)) return false;
     const [actualizado] = await this.db
       .update(casos)
       .set({
-        estado: estadoNuevo,
-        ...(estadoNuevo === 'AGENDADO' ? { fecha } : {}),
-        cerradoAt: cerrado ? new Date() : null,
-        updatedAt: new Date(),
+        ...(proximo ? { proximo } : {}),
+        ...(cambia ? { estado: estadoNuevo, cerradoAt: cerrado ? new Date() : null, updatedAt: new Date() } : {}),
+        ...(cambia && !cerrado ? { fecha: this.fechaPara(estadoNuevo, lectura.fecha) } : {}),
       })
-      .where(and(eq(casos.id, casoId), eq(casos.origen, 'WHATSAPP'), eq(casos.estado, estadoActual)))
+      .where(and(eq(casos.id, caso.id), eq(casos.origen, 'WHATSAPP'), eq(casos.estado, caso.estado)))
       .returning({ id: casos.id });
-    if (!actualizado) return false;
+    if (!actualizado || !cambia) return false;
     await this.db.insert(casoNovedades).values({
-      casoId,
+      casoId: caso.id,
       texto: `La IA pasó el seguimiento a «${NOMBRE_ESTADO[estadoNuevo]}».`,
       manual: false,
     });

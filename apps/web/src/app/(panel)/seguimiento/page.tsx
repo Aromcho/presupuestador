@@ -86,7 +86,7 @@ function Seguimiento() {
       <Cabecera
         etiqueta="Seguimiento"
         titulo="Seguimiento de clientes"
-        bajada="Cada caso con lo que falta hacer, quién lo sigue y para cuándo. Los presupuestos que mandan por WhatsApp entran solos."
+        bajada="Cada caso con lo que falta hacer, quién lo sigue y para cuándo. Las consultas de WhatsApp y los presupuestos que mandan entran solos."
         acciones={
           <>
             <Boton variante="contorno" icono="whatsapp" onClick={() => setCompartir(true)} disabled={!abiertos.data?.length}>

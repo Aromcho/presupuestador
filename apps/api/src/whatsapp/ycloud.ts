@@ -91,6 +91,16 @@ export class YCloud {
     return null;
   }
 
+  /** Por qué no se guardó un aviso (para los logs, sin el teléfono ni el texto) */
+  motivoIgnorado(cuerpo: unknown): string {
+    const ev = obj(cuerpo);
+    const m = obj(ev?.whatsappInboundMessage) ?? obj(ev?.whatsappMessage);
+    if (!m) return 'no trae mensaje';
+    if (m.groupId) return 'es de un grupo';
+    if (soloDigitos(ev?.whatsappInboundMessage ? m.from : m.to).length < 8) return 'no trae el teléfono';
+    return `tipo ${(str(m.type) ?? '?').replace(/[^\w.-]/g, '').slice(0, 40)}`;
+  }
+
   /** Baja un adjunto (audio, foto) con el link que vino en el aviso. Necesita YCLOUD_API_KEY. */
   async bajarAdjunto(link: string): Promise<{ data: Buffer; mime: string } | null> {
     if (!this.apiKey || !/^https:\/\/([a-z0-9-]+\.)*ycloud\.com\//i.test(link)) return null;
@@ -112,7 +122,7 @@ export class YCloud {
 
   private contenido(m: Json): Pick<MensajeEntrante, 'tipo' | 'texto' | 'adjuntoUrl' | 'adjuntoMime'> | null {
     const tipo = str(m.type);
-    if (!tipo || tipo === 'reaction' || tipo === 'unsupported' || tipo === 'system') return null;
+    if (!tipo || tipo === 'reaction' || tipo === 'unsupported' || tipo === 'system' || tipo === 'revoke') return null;
     if (tipo === 'text') {
       const texto = str(obj(m.text)?.body);
       return texto ? { tipo, texto } : null;
