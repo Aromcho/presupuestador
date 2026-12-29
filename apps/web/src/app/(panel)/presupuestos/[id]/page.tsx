@@ -11,7 +11,8 @@ import { useAccion, useApi, useMe } from '@/lib/api';
 import { del, post } from '@/lib/client-api';
 import { esProducto, ESTADOS, fecha, fechaHora, pesos, TIPOS } from '@/lib/format';
 import { ESTADOS_CASO, etiquetaFecha } from '@/lib/seguimiento';
-import type { CasoFila, Quote, QuoteStatus, SendResult } from '@/lib/types';
+import { ESTADOS_FACTURA, plata } from '@/lib/facturacion';
+import type { CasoFila, FacturaFila, Quote, QuoteStatus, SendResult } from '@/lib/types';
 
 function Ficha() {
   const { id } = useParams<{ id: string }>();
@@ -47,6 +48,7 @@ function Ficha() {
   });
 
   const casos = useApi<CasoFila[]>(['seguimiento', 'presupuesto', id], `/seguimiento?vista=todos&quoteId=${id}`);
+  const facturas = useApi<FacturaFila[]>(['facturacion', 'presupuesto', id], `/facturacion/presupuesto/${id}`);
 
   if (q.isError) return <Vacio titulo="No encontramos ese presupuesto" texto={(q.error as Error).message} accion={<BotonLink href="/presupuestos">Ver presupuestos</BotonLink>} />;
   if (!q.data) return <Cargando />;
@@ -286,6 +288,30 @@ function Ficha() {
                       Seguirlo ahora
                     </BotonLink>
                   )}
+                </>
+              )}
+            </Tarjeta>
+          )}
+
+          {!informe && (
+            <Tarjeta className="flex flex-col gap-2.5">
+              <Etiqueta className="text-humo">Facturación</Etiqueta>
+              {facturas.data?.map((f) => (
+                <Link key={f.id} href={`/facturacion/${f.id}`} className="flex items-center gap-3 rounded-2xl border border-linea bg-noche/40 px-4 py-3 hover:border-celeste/40">
+                  <span className="titular grid size-9 shrink-0 place-items-center rounded-lg bg-white text-lg text-noche">{f.letra}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">{f.estado === 'EMITIDA' ? `${f.tipoNombre} ${f.numeroLabel}` : `${f.tipoNombre} · ${ESTADOS_FACTURA[f.estado].texto.toLowerCase()}`}</span>
+                    <span className="tabular block text-xs text-humo">{plata(f.total)}</span>
+                  </span>
+                  <Icono nombre="flecha" className="size-4 text-humo" />
+                </Link>
+              ))}
+              {!facturas.data?.some((f) => f.clase === 'FACTURA' && f.estado !== 'RECHAZADA') && (
+                <>
+                  <BotonLink href={`/facturacion/nueva?presupuesto=${id}`} variante={p.rawStatus === 'ACEPTADO' ? 'rojo' : 'contorno'} icono="recibo">
+                    Facturar
+                  </BotonLink>
+                  <p className="text-xs text-humo">Sale con los mismos ítems. La mano de obra que va «+ IVA si factura» suma el IVA.</p>
                 </>
               )}
             </Tarjeta>

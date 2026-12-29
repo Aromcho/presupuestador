@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { and, desc, eq, ilike, inArray, or, sql, SQL } from 'drizzle-orm';
 import { SessionGuard } from '../common/guards/session.guard';
 import { tokens } from '../common/utils/text';
@@ -14,6 +14,11 @@ export class ClientDto {
   @IsOptional() @IsString() @MaxLength(80) zone?: string | null;
   @IsOptional() @IsString() @MaxLength(200) address?: string | null;
   @IsOptional() @IsString() @MaxLength(1000) notes?: string | null;
+  /** Para facturar: 80 CUIT, 86 CUIL, 96 DNI (null = sin documento) */
+  @IsOptional() @IsIn([80, 86, 96]) docTipo?: number | null;
+  @IsOptional() @IsString() @MaxLength(20) docNro?: string | null;
+  @IsOptional() @IsIn([1, 4, 5, 6, 7, 8, 9, 10, 13, 15, 16]) condicionIva?: number | null;
+  @IsOptional() @IsString() @MaxLength(160) razonSocial?: string | null;
 }
 
 class ClientQuery {
@@ -97,11 +102,14 @@ export class ClientsService {
 
   private clean<T extends Partial<ClientDto>>(dto: T) {
     const out: Record<string, unknown> = {};
-    for (const k of ['name', 'phone', 'email', 'zone', 'address', 'notes'] as const) {
+    for (const k of ['name', 'phone', 'email', 'zone', 'address', 'notes', 'razonSocial'] as const) {
       if (dto[k] === undefined) continue;
       const v = typeof dto[k] === 'string' ? (dto[k] as string).trim() : dto[k];
       out[k] = v === '' ? null : v;
     }
+    if (dto.docTipo !== undefined) out.docTipo = dto.docTipo;
+    if (dto.condicionIva !== undefined) out.condicionIva = dto.condicionIva;
+    if (dto.docNro !== undefined) out.docNro = (dto.docNro ?? '').replace(/\D/g, '') || null;
     return out as Partial<typeof clients.$inferInsert> & { name: string; phone?: string | null };
   }
 }

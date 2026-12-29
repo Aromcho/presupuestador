@@ -80,6 +80,22 @@ Para el panel: `GET /api/whatsapp/mensajes?clientId=…|casoId=…` y `GET /api/
 
 **Resumen y estado automáticos.** Los audios (del cliente y los que se mandan desde el celular) se pasan a texto con el Whisper del servidor (`TRANSCRIPTOR_URL` + `TRANSCRIPTOR_TOKEN`, el mismo `martino-transcriptor`; `GROQ_API_KEY` de respaldo) y entran a la novedad con lo que dicen. Un minuto y medio después del último mensaje, Claude (`ANTHROPIC_API_KEY`, `claude-haiku-5-5` salvo `WA_AI_MODEL`) relee la charla y deja en el caso qué pidió, qué equipo tiene, qué falta y el próximo paso (campo `resumen_ia`, se ve en la ficha). En los casos creados por WhatsApp también actualiza el estado, lo próximo y la fecha juntos cuando la charla da evidencia clara (lo próximo que escribió alguien a mano no se pisa); no cambia un caso cerrado ni marca «Resuelto» o «Se cayó» por falta de respuesta. Si el caso sigue con el asunto «Consulta por WhatsApp», también lo completa; un asunto cargado a mano no se toca. Sin estas claves todo lo demás anda igual y al arrancar queda un aviso en los logs.
 
+## Facturación electrónica (ARCA) e IVA del mes
+
+*Facturación* (menú) emite Factura A, B o C y notas de crédito con CAE de ARCA, desde cero, desde un cliente o desde un presupuesto (botón *Facturar* en el presupuesto). La letra sale sola según la condición del emisor y del cliente. Los precios con IVA incluido se respetan al centavo: el IVA se calcula hacia atrás. El PDF lleva la marca, el QR de ARCA y el CAE; en el celular *Compartir PDF* lo manda directo por WhatsApp. Una factura emitida no se toca: se anula con *Nota de crédito*.
+
+*Facturación → IVA del mes* (administradores) arma la posición de IVA: débito de las ventas, crédito de las compras, percepciones, retenciones y saldo a favor que se arrastra del mes anterior. Las facturas que salen del panel entran solas; lo demás se sube con el Excel o CSV de *Mis Comprobantes* de ARCA (Emitidos para ventas, Recibidos para compras). Antes de guardar muestra qué es nuevo y qué cambia; el mismo archivo dos veces no duplica, y cada carga se puede deshacer. Una compra se puede pasar a otro mes. *Excel para el contador* exporta posición, libro de ventas y de compras. Es un cálculo para tener el número a mano: la declaración jurada la presenta el contador.
+
+**Conectar con ARCA (una sola vez, *Administración → Facturación y ARCA*):**
+1. Datos fiscales: CUIT, razón social, condición frente al IVA, ingresos brutos, inicio de actividades y domicilio.
+2. *Generar pedido de certificado*: el servidor crea la clave privada (no sale nunca del servidor) y deja bajar el `.csr`.
+3. En arca.gob.ar con clave fiscal: *Administración de Certificados Digitales* → alias nuevo → subir el `.csr` → bajar el `.crt` y subirlo en el panel.
+4. *Administrador de Relaciones de Clave Fiscal* → nueva relación → *Facturación Electrónica* (WSFE) para ese alias.
+5. *Administración de puntos de venta y domicilios*: punto de venta nuevo tipo *RECE para aplicativo y web services* (Monotributo: *Factura electrónica Monotributo Web Services*), y cargar su número en el panel.
+6. *Probar la conexión*. Primero se puede hacer todo en **Pruebas (homologación)**, con un certificado de testing: esas facturas no tienen validez ni suman al IVA. Después se pasa a **Producción** y se repiten los pasos 2 a 4 con el certificado de producción.
+
+Clave, certificado y ticket de acceso quedan en `ARCA_DIR` (por defecto `apps/api/arca`, fuera del repo, permisos 600). En el VPS: `/root/gesetec-presupuestador/apps/api/arca`. Hacer backup de esa carpeta junto con la base. `ARCA_WSAA_URL` y `ARCA_WSFE_URL` solo se usan para apuntar a un simulador en desarrollo.
+
 ## Lo que sigue
 
 - **Entrega 2**: armado del presupuesto en 3 pasos (cliente → equipos y trabajos → revisar y enviar), comparativas, vista previa en vivo, PDF con la marca y envío por WhatsApp. Las tablas ya están en la base (`quotes`, `quote_groups`, `quote_items`, `share_links`).
@@ -105,6 +121,6 @@ Está instalado en el VPS en **`/root/gesetec-presupuestador`** (la convención 
 
 Antes de correrlo, el subdominio **presupuestos.gesetecalderas.com** tiene que apuntar (registro A) a la IP del VPS. Si el certificado falla por el DNS, se vuelve a correr y listo: no pisa nada.
 
-Backup: la base (`pg_dump gesetec`) y la carpeta de fotos `/var/www/presupuestos.gesetecalderas.com/uploads`.
+Backup: la base (`pg_dump gesetec`), la carpeta de fotos `/var/www/presupuestos.gesetecalderas.com/uploads` y la de ARCA `apps/api/arca`.
 
 Acceso a GitHub desde el VPS: deploy key propia (`~/.ssh/gesetec_presupuestador`, con escritura) y el remote `git@github-presupuestador:Aromcho/presupuestador.git`, que usa el `Host github-presupuestador` de `~/.ssh/config`. Si se reinstala el servidor, hay que crear la clave de nuevo y cargarla en GitHub → Settings → Deploy keys.

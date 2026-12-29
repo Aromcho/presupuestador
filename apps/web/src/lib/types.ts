@@ -141,6 +141,11 @@ export interface Client {
   notes?: string | null;
   quoteCount?: number;
   lastQuoteAt?: string | null;
+  /** Datos para facturar */
+  docTipo?: number | null;
+  docNro?: string | null;
+  condicionIva?: number | null;
+  razonSocial?: string | null;
 }
 
 export interface QuoteLine {
@@ -376,4 +381,217 @@ export interface CasosResumen {
   hoy: number;
   urgentes: number;
   fecha: string;
+}
+
+// ---------------------------------------------------------------- facturación (ARCA) e IVA
+
+export type FacturaEstado = 'BORRADOR' | 'EMITIDA' | 'RECHAZADA';
+export type Entorno = 'homologacion' | 'produccion';
+export type CondicionEmisor = 'RI' | 'MONOTRIBUTO' | 'EXENTO';
+
+export interface FacturaFila {
+  id: string;
+  tipo: number;
+  tipoNombre: string;
+  letra: 'A' | 'B' | 'C';
+  clase: 'FACTURA' | 'NOTA_CREDITO' | 'NOTA_DEBITO';
+  puntoVenta: number;
+  numero: number | null;
+  numeroLabel: string;
+  fecha: string;
+  estado: FacturaEstado;
+  receptorNombre: string;
+  receptorDocTipo: number;
+  receptorDocNro: string;
+  receptorCondicionIva: number;
+  receptorCondicionNombre: string;
+  netoGravado: number;
+  iva: number;
+  total: number;
+  cae: string | null;
+  caeVto: string | null;
+  entorno: Entorno;
+  clientId: string | null;
+  quoteId: string | null;
+  asociadaId: string | null;
+  error: string | null;
+  emitidaAt: string | null;
+  createdAt: string;
+}
+
+export interface FacturaItem {
+  id: string;
+  codigo: string | null;
+  descripcion: string;
+  cantidad: number;
+  unidad: string;
+  precio: number;
+  conIva: boolean;
+  bonificacionPct: number;
+  alicuotaId: number;
+  pct: number;
+  neto: number;
+  iva: number;
+  total: number;
+}
+
+export interface Factura extends FacturaFila {
+  concepto: number;
+  servDesde: string | null;
+  servHasta: string | null;
+  vtoPago: string | null;
+  receptorDomicilio: string | null;
+  condicionVenta: string | null;
+  observaciones: string | null;
+  noGravado: number;
+  exento: number;
+  tributos: number;
+  ivaDetalle: { id: number; base: number; importe: number; pct: number }[];
+  arca: { resultado: string | null; observaciones: { code: number; msg: string }[]; errores: { code: number; msg: string }[] } | null;
+  items: FacturaItem[];
+  client: { id: string; name: string; phone: string | null } | null;
+  quote: { id: string; number: number; title: string } | null;
+  userName: string | null;
+  asociada: FacturaFila | null;
+  notas: FacturaFila[];
+}
+
+export interface Renglon {
+  codigo?: string | null;
+  descripcion: string;
+  cantidad: number;
+  unidad?: string;
+  precio: number;
+  conIva: boolean;
+  bonificacionPct?: number;
+  alicuotaId: number;
+}
+
+export interface Receptor {
+  clientId?: string | null;
+  nombre: string;
+  docTipo: number;
+  docNro: string;
+  condicionIva: number;
+  domicilio: string;
+  guardarEnCliente?: boolean;
+}
+
+export interface BorradorFactura {
+  receptor: Receptor;
+  quoteId?: string | null;
+  asociadaId?: string | null;
+  fecha: string;
+  concepto: number;
+  servDesde?: string | null;
+  servHasta?: string | null;
+  vtoPago?: string | null;
+  condicionVenta: string;
+  observaciones: string;
+  renglones: Renglon[];
+}
+
+export interface AjustesFacturacion {
+  cuit: string;
+  razonSocial: string;
+  condicion: CondicionEmisor;
+  puntoVenta: number;
+  ingresosBrutos: string;
+  inicioActividades: string;
+  domicilio: string;
+  entorno: Entorno;
+  conceptoDefault: number;
+  alicuotaDefault: number;
+  condicionVentaDefault: string;
+  limiteConsumidorFinal: number;
+  pie: string;
+}
+
+export interface EstadoFacturacion {
+  ajustes: AjustesFacturacion;
+  certificado: {
+    entorno: Entorno;
+    tieneClave: boolean;
+    tienePedido: boolean;
+    tieneCertificado: boolean;
+    certificado: { sujeto: string; cuit: string | null; desde: string; hasta: string; vencido: boolean; coincideClave: boolean } | null;
+    pedidoCreado: string | null;
+  };
+  pasos: { id: string; texto: string; listo: boolean }[];
+  listo: boolean;
+}
+
+export interface ResumenFacturacion {
+  mes: string;
+  cantidad: number;
+  total: number;
+  neto: number;
+  iva: number;
+  borradores: number;
+  rechazadas: number;
+  entorno: Entorno;
+}
+
+export interface PosicionIva {
+  periodo: string;
+  ventas: { cantidad: number; neto: number; iva: number; total: number; noGravado: number; exento: number };
+  compras: { cantidad: number; neto: number; iva: number; total: number; noGravado: number; exento: number; otros: number };
+  debito: number;
+  credito: number;
+  saldoAnterior: number;
+  saldoAnteriorManual: boolean;
+  percepciones: number;
+  retenciones: number;
+  notas: string | null;
+  aPagar: number;
+  aFavor: number;
+  alicuotas: Record<'VENTA' | 'COMPRA', Record<string, { neto: number; iva: number }>>;
+}
+
+export interface ComprobanteIva {
+  id: string;
+  lado: 'VENTA' | 'COMPRA';
+  periodo: string;
+  fecha: string;
+  tipo: number | null;
+  tipoTexto: string;
+  puntoVenta: number;
+  numero: number;
+  cuit: string;
+  nombre: string;
+  netoGravado: number;
+  iva: number;
+  noGravado: number;
+  exento: number;
+  otrosTributos: number;
+  total: number;
+  origen: 'EXCEL' | 'PANEL' | 'MANUAL';
+  facturaId: string | null;
+}
+
+export interface PreviewIva {
+  id: string | null;
+  archivo: string;
+  columnas: { col: number; titulo: string }[];
+  detectadas: Record<'fecha' | 'tipo' | 'numero' | 'cuit' | 'nombre' | 'neto' | 'iva' | 'total', number>;
+  headerRow: number;
+  faltan: string[];
+  filas: number;
+  nuevos: number;
+  cambian: number;
+  iguales: number;
+  invalidas: number;
+  periodos: string[];
+  muestra: { fila: number; fecha: string; tipoTexto: string; puntoVenta: number; numero: number; nombre: string; cuit: string; netoGravado: number; iva: number; total: number }[];
+  totales: { neto: number; iva: number; total: number } | null;
+}
+
+export interface ImportacionIva {
+  id: string;
+  lado: 'VENTA' | 'COMPRA';
+  archivo: string;
+  nuevos: number;
+  actualizados: number;
+  periodos: string[];
+  createdAt: string;
 }

@@ -17,6 +17,9 @@ export interface Modulo {
 export const MODULOS: Modulo[] = [
   { id: 'presupuestos', nombre: 'Presupuestos', descripcion: 'Historial con estados, duplicar, reenviar y exportar a Excel.', icono: 'doc', ruta: '/presupuestos', estado: 'activo', rol: 'ADMIN' },
   { id: 'seguimiento', nombre: 'Seguimiento de clientes', descripcion: 'Cada caso con lo que falta, quién lo sigue y para cuándo. Los presupuestos enviados entran solos.', icono: 'reloj', ruta: '/seguimiento', estado: 'activo', rol: 'ADMIN' },
+  { id: 'facturacion', nombre: 'Facturación electrónica', descripcion: 'Factura A o B con CAE de ARCA desde el presupuesto aceptado, con su PDF y el QR.', icono: 'recibo', ruta: '/facturacion', estado: 'activo', rol: 'ADMIN' },
+  { id: 'iva', nombre: 'IVA del mes', descripcion: 'Subís los Excel de Mis Comprobantes y ves el débito, el crédito y lo que hay que pagar.', icono: 'porcentaje', ruta: '/facturacion/iva', estado: 'activo', rol: 'ADMIN' },
+  { id: 'arca', nombre: 'Facturación y ARCA', descripcion: 'CUIT, punto de venta, certificado de ARCA y prueba de conexión.', icono: 'escudo', ruta: '/admin/facturacion', estado: 'activo', rol: 'ADMIN' },
   { id: 'clientes', nombre: 'Clientes', descripcion: 'Ficha de cada cliente con sus presupuestos y su WhatsApp.', icono: 'clientes', ruta: '/clientes', estado: 'activo', rol: 'ADMIN' },
   { id: 'catalogo', nombre: 'Catálogo y precios', descripcion: 'Equipos, repuestos, mano de obra y materiales con su precio final.', icono: 'etiqueta', ruta: '/catalogo', estado: 'activo', rol: 'ADMIN' },
   { id: 'listas', nombre: 'Listas de precios y Excel', descripcion: 'Listas en dólares o pesos, con ganancia o beneficio. Importá y exportá Excel.', icono: 'excel', ruta: '/admin/listas', estado: 'activo', rol: 'ADMIN' },
@@ -31,5 +34,4 @@ export const MODULOS: Modulo[] = [
   { id: 'pedidos-web', nombre: 'Pedidos desde la web', descripcion: 'El "Pedí tu service" de gesetecalderas.com entra directo acá.', icono: 'globo', estado: 'proximamente', rol: 'ADMIN' },
   { id: 'stock', nombre: 'Stock de equipos', descripcion: 'Qué hay en el depósito y qué falta pedir.', icono: 'caja', estado: 'proximamente', rol: 'ADMIN' },
   { id: 'estadisticas', nombre: 'Estadísticas', descripcion: 'Qué se vende, en qué zona y cuánto se cierra.', icono: 'grafico', estado: 'proximamente', rol: 'ADMIN' },
-  { id: 'facturacion', nombre: 'Facturación electrónica', descripcion: 'La factura de ARCA desde el presupuesto aceptado.', icono: 'recibo', estado: 'proximamente', rol: 'ADMIN' },
 ];

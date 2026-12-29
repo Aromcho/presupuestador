@@ -11,6 +11,7 @@ import { CompanyModule } from './company/company.module';
 import { DbModule } from './db/db.module';
 import { ExcelModule } from './excel/excel.module';
 import { ExchangeModule } from './exchange/exchange.module';
+import { FacturacionModule } from './facturacion/facturacion.module';
 import { HealthController } from './health.controller';
 import { MarketingModule } from './marketing/marketing.module';
 import { MediaModule } from './media/media.module';
@@ -39,6 +40,7 @@ import { WhatsappModule } from './whatsapp/whatsapp.module';
     SeguimientoModule,
     MarketingModule,
     WhatsappModule,
+    FacturacionModule,
   ],
   controllers: [HealthController],
   providers: [

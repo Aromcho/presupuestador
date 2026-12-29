@@ -5,6 +5,8 @@ dist
 .env
 .env.local
 apps/api/uploads
+# Clave privada y certificado de ARCA: nunca al repo
+apps/api/arca
 *.log
 .DS_Store
 qa/shots

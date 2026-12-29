@@ -85,6 +85,13 @@
       "when": 1798302541018,
       "tag": "0011_whatsapp_proximo",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798554394687,
+      "tag": "0012_facturacion",
+      "breakpoints": true
     }
   ]
 }

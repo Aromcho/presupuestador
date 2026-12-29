@@ -18,6 +18,7 @@ const NAV: Nav[] = [
   { href: '/presupuestos', texto: 'Presupuestos', icono: 'doc' },
   { href: '/seguimiento', texto: 'Seguimiento', icono: 'reloj' },
   { href: '/clientes', texto: 'Clientes', icono: 'clientes' },
+  { href: '/facturacion', texto: 'Facturación', icono: 'recibo' },
   { href: '/catalogo', texto: 'Catálogo', icono: 'etiqueta' },
   { href: '/marketing', texto: 'Marketing', icono: 'megafono', admin: true },
   { href: '/admin', texto: 'Administración', icono: 'ajustes', admin: true },
