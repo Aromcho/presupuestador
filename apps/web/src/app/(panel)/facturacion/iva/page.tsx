@@ -93,12 +93,12 @@ export default function IvaPage() {
       {!p ? (
         <Cargando />
       ) : (
-        <div className="grid gap-5 lg:grid-cols-[1.25fr_1fr]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           {/* ------------------------------------------------ resultado */}
           <Tarjeta className="flex flex-col gap-5">
             <div className={cn('flex flex-col gap-1 rounded-2xl px-5 py-5', p.aPagar > 0 ? 'bg-bordo/25' : 'bg-whatsapp/10')}>
               <Etiqueta className={p.aPagar > 0 ? 'text-alerta' : 'text-ok'}>{p.aPagar > 0 ? 'Saldo a pagar' : 'Saldo a favor'}</Etiqueta>
-              <p className="titular tabular text-[2.6rem]">{plata(p.aPagar > 0 ? p.aPagar : p.aFavor)}</p>
+              <p className="titular tabular text-[2.05rem] leading-tight sm:text-[2.6rem]">{plata(p.aPagar > 0 ? p.aPagar : p.aFavor)}</p>
               <p className="text-sm text-celeste">{p.aPagar > 0 ? `Se declara y se paga en ${mesLargo(mesMas(mes, 1))}.` : p.aFavor > 0 ? `Pasa como saldo a favor a ${mesLargo(mesMas(mes, 1))}.` : 'Sin movimientos de IVA todavía.'}</p>
             </div>
             <dl className="flex flex-col divide-y divide-linea text-[0.98rem]">
@@ -195,7 +195,43 @@ export default function IvaPage() {
             accion={<Boton icono="subir" onClick={() => setSubir(lado)}>{lado === 'VENTA' ? 'Subir ventas' : 'Subir compras'}</Boton>}
           />
         ) : (
-          <div className="overflow-x-auto rounded-3xl border border-linea bg-marino">
+          <>
+          <ul className="flex flex-col gap-2.5 sm:hidden">
+            {lista.data.map((c) => (
+              <li key={c.id} className={cn('flex flex-col gap-2 rounded-2xl border border-linea bg-marino px-4 py-3.5', c.total < 0 && 'text-alerta')}>
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">{c.nombre || 'Consumidor final'}</span>
+                    <span className="block text-xs text-humo">
+                      {c.tipoTexto} {c.numero ? `${c.puntoVenta}-${c.numero}` : ''} · {fechaCorta(c.fecha)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="tabular block font-semibold">{plata(c.total)}</span>
+                    <span className="tabular block text-xs text-humo">IVA {plata(c.iva)}</span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Pastilla tono={c.origen === 'PANEL' ? 'verde' : 'gris'}>{c.origen === 'PANEL' ? 'Panel' : c.origen === 'MANUAL' ? 'A mano' : 'Excel'}</Pastilla>
+                  <span className="flex-1" />
+                  {c.lado === 'COMPRA' && (
+                    <select aria-label="Mes en que se computa" value={c.periodo} onChange={(e) => mover(c, e.target.value)} className="h-9 rounded-lg border border-linea bg-noche px-2 text-xs text-celeste">
+                      {[0, 1, 2, 3].map((n) => {
+                        const m = mesMas(c.fecha.slice(0, 7), n);
+                        return (
+                          <option key={m} value={m}>
+                            Va en {mesCorto(m)} {m.slice(2, 4)}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+                  {c.origen !== 'PANEL' && <IconoBoton icono="basura" etiqueta="Sacar del libro" className="text-alerta" onClick={() => borrar(c)} />}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-3xl border border-linea bg-marino sm:block">
             <table className="w-full min-w-[46rem] text-sm">
               <thead>
                 <tr className="border-b border-linea text-left">
@@ -244,19 +280,20 @@ export default function IvaPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
 
       {/* ------------------------------------------------ cómo bajar el Excel y cargas */}
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Tarjeta className="flex flex-col gap-3">
           <p className="titular-medio text-xl">Cómo bajar el Excel de ARCA</p>
           <ol className="flex flex-col gap-2 text-[0.95rem] text-celeste">
             {[
               'Entrá a arca.gob.ar con tu clave fiscal y abrí «Mis Comprobantes».',
               'Elegí «Emitidos» para las ventas o «Recibidos» para las compras.',
-              'Poné el período del mes completo (del 1 al último día) y tocá «Buscar».',
-              'Bajá el resultado con el botón de Excel (o CSV) y subilo acá con «Subir ventas» o «Subir compras».',
+              'En «Fecha del Comprobante» marcá del 1 al último día del mes, tocá «Aplicar» y después «Buscar».',
+              'Bajá el resultado con el botón Excel o CSV y subilo acá con «Subir ventas» o «Subir compras».',
             ].map((t, i) => (
               <li key={t} className="flex gap-3">
                 <span className="tabular grid size-6 shrink-0 place-items-center rounded-full bg-rojo text-xs font-bold text-white">{i + 1}</span>
@@ -426,7 +463,25 @@ function SubirExcel({ lado, onCerrar, onListo }: { lado: Lado | null; onCerrar: 
             </p>
           )}
           {prev.muestra.length > 0 && (
-            <div className="overflow-x-auto rounded-2xl border border-linea">
+            <ul className="flex flex-col divide-y divide-linea rounded-2xl border border-linea sm:hidden">
+              {prev.muestra.map((m) => (
+                <li key={m.fila} className={cn('flex items-start justify-between gap-3 px-3.5 py-2.5 text-sm', m.total < 0 && 'text-alerta')}>
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">{m.nombre || 'Consumidor final'}</span>
+                    <span className="block text-xs text-humo">
+                      {m.tipoTexto} {m.numero ? `${m.puntoVenta}-${m.numero}` : ''} · {fechaCorta(m.fecha)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="tabular block font-semibold">{plata(m.total)}</span>
+                    <span className="tabular block text-xs text-humo">IVA {plata(m.iva)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {prev.muestra.length > 0 && (
+            <div className="hidden overflow-x-auto rounded-2xl border border-linea sm:block">
               <table className="w-full min-w-[38rem] text-xs">
                 <thead>
                   <tr className="border-b border-linea text-left text-humo">
