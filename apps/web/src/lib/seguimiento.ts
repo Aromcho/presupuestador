@@ -77,19 +77,20 @@ export function textoDelDia(casos: CasoFila[]): string {
   const linea = (c: CasoFila, conFecha = false) => {
     const quien = [c.client?.name ?? 'Sin cliente', c.client?.zone].filter(Boolean).join(' · ');
     const que = [c.asunto, c.proximo ? `→ ${c.proximo}` : null].filter(Boolean).join(' ');
-    const f = conFecha && c.fecha ? `[${etiquetaFecha(c.fecha)?.texto}] ` : '';
+    // Lo de hoy o vencido ya está en «Para hoy»: sin etiqueta, así el resumen no dice «Atrasado» (lo pidió Leo).
+    const f = conFecha && c.fecha && c.fecha > h ? `[${etiquetaFecha(c.fecha)?.texto}] ` : '';
     return `• ${c.urgente ? '🔥 ' : ''}${f}*${quien}*: ${que}${c.asignado ? ` (${c.asignado.name.split(' ')[0]})` : ''}`;
   };
   const porFecha = (x: CasoFila, y: CasoFila) => (x.fecha ?? '9999').localeCompare(y.fecha ?? '9999');
   const bloque = (titulo: string, lista: CasoFila[], conFecha = false) =>
     [`*${titulo} (${lista.length})*`, ...(lista.length ? [...lista].sort(porFecha).map((c) => linea(c, conFecha)) : ['• Nada']), ''];
   // Cada caso sale una sola vez: lo vencido o de hoy va en «Para hoy», el resto en su estado.
+  // En Seguimiento lo atrasado se sigue marcando en rojo; acá no.
   const paraHoy = casos.filter((c) => c.fecha && c.fecha <= h);
   const resto = casos.filter((c) => !(c.fecha && c.fecha <= h));
-  const atrasados = paraHoy.filter((c) => c.fecha! < h).length;
   return [
     `*Seguimiento · ${DIAS_LARGO[d.getUTCDay()]} ${h.slice(8, 10)}/${h.slice(5, 7)}*`,
-    `${casos.length} casos abiertos${atrasados ? ` · ⚠️ ${atrasados} atrasado${atrasados > 1 ? 's' : ''}` : ''}`,
+    `${casos.length} casos abiertos`,
     '',
     ...bloque('📅 Para hoy', paraHoy, true),
     ...bloque('🔴 Hay que hacer', resto.filter((c) => c.estado === 'HACER'), true),
